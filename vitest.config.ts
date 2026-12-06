@@ -14,5 +14,11 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.spec.ts'],
     environment: 'jsdom',
+    // A non-opaque origin: jsdom refuses to expose localStorage on 'about:blank',
+    // and the setup file mirrors it onto the global the panel state reads.
+    environmentOptions: {
+      jsdom: { url: 'http://localhost/' },
+    },
+    setupFiles: ['tests/setup.ts'],
   },
 })
