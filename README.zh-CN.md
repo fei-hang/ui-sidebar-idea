@@ -1,5 +1,7 @@
 # dsh-client-ui-sidebar-idea
 
+[![npm version](https://img.shields.io/npm/v/dsh-client-ui-sidebar-idea.svg)](https://www.npmjs.com/package/dsh-client-ui-sidebar-idea) [![English](https://img.shields.io/badge/README-English-2f6feb)](./README.md)
+
 DeepSeek Harness 的 Idea 风格侧边栏。
 
 它替换掉原生侧边栏列，分成三部分：

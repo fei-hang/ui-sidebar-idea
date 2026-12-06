@@ -1,5 +1,7 @@
 # dsh-client-ui-sidebar-idea
 
+[![npm version](https://img.shields.io/npm/v/dsh-client-ui-sidebar-idea.svg)](https://www.npmjs.com/package/dsh-client-ui-sidebar-idea) [![简体中文](https://img.shields.io/badge/README-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-2f6feb)](./README.zh-CN.md)
+
 The Idea-style sidebar for DeepSeek Harness.
 
 It replaces the stock sidebar column with three parts:
