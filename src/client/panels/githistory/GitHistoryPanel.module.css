@@ -1,0 +1,244 @@
+/* Loading, empty and failed states share one centred message. */
+.state {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  background: #0d1117;
+  color: #8b949e;
+  font-size: 12px;
+}
+
+.retry {
+  padding: 4px 10px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #161b22;
+  color: #c9d1d9;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.retry:hover {
+  border-color: #8b949e;
+  background: #21262d;
+}
+
+.root {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: #0d1117;
+  color: #c9d1d9;
+  font-size: 12px;
+}
+
+.branches {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 150px;
+  overflow-y: auto;
+  border-right: 1px solid #21262d;
+  background: #0b0f14;
+}
+
+.sectionTitle {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 7px 10px 5px;
+  border-bottom: 1px solid #21262d;
+  background: #0b0f14;
+  color: #6e7681;
+  font-size: 10px;
+  letter-spacing: .5px;
+}
+
+.branchRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: #c9d1d9;
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.branchRow:hover {
+  background: rgba(88, 166, 255, .12);
+}
+
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.branchName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.current {
+  margin-left: auto;
+  color: #3fb950;
+  font-size: 10px;
+}
+
+.graph {
+  flex: none;
+  position: relative;
+  overflow: hidden;
+}
+
+.graph svg {
+  display: block;
+}
+
+.list {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  background: #0b0f14;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 38px;
+  padding: 5px 14px;
+  border: 0;
+  border-bottom: 1px solid #21262d;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rowHover {
+  background: rgba(230, 237, 243, .12);
+}
+
+.rowSelected {
+  background: rgba(88, 166, 255, .20);
+}
+
+.message {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #e6edf3;
+  font-size: 12px;
+}
+
+.hash {
+  margin-right: 8px;
+  color: #79b8ff;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+}
+
+.author {
+  flex: 0 0 90px;
+  overflow: hidden;
+  color: #c9d1d9;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.date {
+  flex: 0 0 132px;
+  color: #6e7681;
+  font-size: 10px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.detail {
+  flex: none;
+  width: 300px;
+  padding: 14px;
+  overflow-y: auto;
+  border-left: 1px solid #21262d;
+  background: #0b0f14;
+}
+
+.placeholder {
+  margin: 0;
+  color: #6e7681;
+}
+
+.detailTitle {
+  margin: 0 0 10px;
+  color: #e6edf3;
+  font-size: 13px;
+}
+
+.detailHash {
+  color: #79b8ff;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.detailMeta {
+  margin: 8px 0;
+  color: #8b949e;
+  font-size: 11px;
+}
+
+.detailSection {
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px solid #21262d;
+  color: #6e7681;
+  font-size: 10px;
+  letter-spacing: .5px;
+}
+
+.fileRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  color: #c9d1d9;
+  font-size: 11px;
+}
+
+.fileStatus {
+  flex: none;
+  width: 14px;
+  font-size: 10px;
+  text-align: center;
+}
+
+.statusA { color: #3fb950; }
+.statusM { color: #d29922; }
+.statusD { color: #f85149; }
+
+.fileName {
+  word-break: break-all;
+}
+
+.fileCount {
+  margin-left: auto;
+  color: #6e7681;
+  font-size: 10px;
+  white-space: nowrap;
+}

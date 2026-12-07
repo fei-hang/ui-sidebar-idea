@@ -43,8 +43,10 @@ import type {
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import { TerminalTabs } from './TerminalTabs.tsx'
+
 import { clampHeight, type TerminalPanel as TerminalPanelStore } from './terminal-state.ts'
 import type { NS } from './index.ts'
+
 import css from './TerminalPanel.module.css'
 
 /**
@@ -72,7 +74,7 @@ export interface TerminalPanelInjected {
 /** Props of the bottom panel: its seat, its declared child, and its copy. */
 export type TerminalPanelProps =
   & PropsRuntime<'shell.bottom'>
-  & PropsRenderSlots<'sidebar.terminal.panel'>
+  & PropsRenderSlots<'sidebar.terminal.panel' | 'sidebar.gitHistory.panel'>
   & InjectFace<TerminalPanelInjected>
   & PropsLocale<typeof NS>
 
@@ -94,6 +96,11 @@ export const TerminalPanel: SlotComponent<TerminalPanelProps> = (props: Terminal
     (listener) => panel.state.subscribe(listener),
     () => panel.state.getSnapshot().height,
   )
+  const view = useSyncExternalStore(
+    (listener) => panel.state.subscribe(listener),
+    () => panel.state.getSnapshot().view,
+  )
+
   const sectionRef = useRef<HTMLElement | null>(null)
   // The section never leaves the tree. It is one box whose height the store
   // owns, and an unmounted one has to be rebuilt — the terminal asked for, the
@@ -224,7 +231,9 @@ export const TerminalPanel: SlotComponent<TerminalPanelProps> = (props: Terminal
           onPointerDown={onHandleDown}
         />
         <div className={css.head}>
-          <TerminalTabs panel={panel} closeTab={closeTab} t={t} />
+          {view === 'graph'
+            ? <span className={css.title}>Git 历史</span>
+            : <TerminalTabs panel={panel} closeTab={closeTab} t={t} />}
           <button
             type="button"
             className={css.close}
@@ -238,13 +247,27 @@ export const TerminalPanel: SlotComponent<TerminalPanelProps> = (props: Terminal
           </button>
         </div>
         <div className={css.body}>
+          {/* The terminal stays mounted while the graph is shown: its screen,
+              its emulator and its Host binding are all built once, and unmounting
+              them here would tear the shell down every time the graph is opened.
+              The graph is an overlay on top of it instead, and the terminal is
+              told it is not visible so it releases the keyboard. */}
           {everOpened ? (
             <SessionProvider>
-              {renderSlot('sidebar.terminal.panel', { visible: shown }, {
+              {renderSlot('sidebar.terminal.panel', { visible: shown && view === 'terminal' }, {
                 fallback: <div className={css.empty}>{t('terminal.empty')}</div>,
               })}
             </SessionProvider>
           ) : null}
+          {view === 'graph' && (
+            <div className={css.graph}>
+              <SessionProvider>
+                {renderSlot('sidebar.gitHistory.panel', {}, {
+                  fallback: <div className={css.empty}>当前没有会话</div>,
+                })}
+              </SessionProvider>
+            </div>
+          )}
         </div>
       </div>
     </section>

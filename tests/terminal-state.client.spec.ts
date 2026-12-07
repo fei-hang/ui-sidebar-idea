@@ -18,6 +18,7 @@ describe('the bottom terminal panel state', () => {
 
     expect(panel.state.getSnapshot()).toEqual({
       open: false,
+      view: 'terminal',
       height: 280,
       tabs: [],
       activeTab: undefined,
@@ -32,6 +33,38 @@ describe('the bottom terminal panel state', () => {
     panel.toggle()
     expect(panel.state.getSnapshot().open).toBe(true)
     panel.toggle()
+    expect(panel.state.getSnapshot().open).toBe(false)
+  })
+
+  it('opens on the terminal, switches to the graph, and closes from it', () => {
+    const panel = createTerminalPanel()
+
+    panel.toggleTerminal()
+    expect(panel.state.getSnapshot().open).toBe(true)
+    expect(panel.state.getSnapshot().view).toBe('terminal')
+
+    // Pressing the graph button while the terminal is open switches the view
+    // rather than closing the panel the user just opened.
+    panel.toggleGraph()
+    expect(panel.state.getSnapshot().open).toBe(true)
+    expect(panel.state.getSnapshot().view).toBe('graph')
+
+    // Pressing it again, with the graph already on screen, closes the panel.
+    panel.toggleGraph()
+    expect(panel.state.getSnapshot().open).toBe(false)
+    expect(panel.state.getSnapshot().view).toBe('graph')
+  })
+
+  it('returns to the terminal from the graph without closing the panel', () => {
+    const panel = createTerminalPanel()
+
+    panel.toggleGraph()
+    panel.toggleTerminal()
+    expect(panel.state.getSnapshot().open).toBe(true)
+    expect(panel.state.getSnapshot().view).toBe('terminal')
+
+    // Already showing the terminal, the same press closes the panel.
+    panel.toggleTerminal()
     expect(panel.state.getSnapshot().open).toBe(false)
   })
 

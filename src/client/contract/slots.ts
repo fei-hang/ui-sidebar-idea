@@ -108,6 +108,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * is what lets the terminal name the current Session.
      */
     'sidebar.terminal.panel': { kind: 'single'; scope: 'session-maybe'; owner: SidebarTerminalPanelOwnerProps }
+    /**
+     * The Session-bound body of the bottom panel's git-history view, drawn in
+     * the same seat and Session area as the terminal. It is a sibling child of
+     * `shell.bottom` so that the graph receives the Session it must read the
+     * workspace of, which `shell.bottom` itself cannot provide.
+     */
+    'sidebar.gitHistory.panel': { kind: 'single'; scope: 'session-maybe'; owner: Record<never, never> }
   }
 }
 

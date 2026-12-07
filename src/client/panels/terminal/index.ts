@@ -41,9 +41,10 @@ import { de, en, es, fr, ja, pt, ru, zh, type SidebarTerminalIdeaKey } from '../
 import { TerminalButton } from '../../buttons/tail/terminal/TerminalButton.tsx'
 import { shellNameOf } from './terminal-shell.ts'
 import { TerminalBody } from './TerminalBody.tsx'
+import { GitHistoryBody } from '../githistory/GitHistoryBody.tsx'
 import { TerminalPanel } from './TerminalPanel.tsx'
 import { TerminalSettingsSection } from './TerminalSettingsSection.tsx'
-import { createTerminalPanel } from './terminal-state.ts'
+import { createTerminalPanel, type TerminalPanel as TerminalPanelStore } from './terminal-state.ts'
 
 /** The rail button's id, which also names the panel body it opens. */
 const BUTTON_ID = 'terminal'
@@ -79,6 +80,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 export interface SidebarTerminalActions {
   /** Open the bottom terminal panel when closed, close it when open. */
   toggle(): void
+  /** Show the git-history graph in the shared bottom panel. */
+  showGraph(): void
+  /** Toggle the graph view: open it, switch to it, or close the panel. */
+  toggleGraph(): void
+  /** The panel store, for another rail button to switch its view. */
+  panel: TerminalPanelStore
 }
 
 /** One tab's terminal occurrence: the two identities the controller is keyed by. */
@@ -123,9 +130,16 @@ function occurrenceOf(tab: string): Occurrence {
 export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
   const t = ctx.locale.bind(NS)
   const panel = createTerminalPanel()
-  /** The open flag as the rail button's selector hook sees it. */
+  /**
+   * Whether the panel is showing the terminal, as the rail button's selector
+   * hook sees it. The panel can also be open on the graph, and the terminal
+   * button must not read as pressed while that other view is what is on screen.
+   */
   const openFlag: ObservableSnapshot<boolean> = {
-    getSnapshot: () => panel.state.getSnapshot().open,
+    getSnapshot: () => {
+      const snapshot = panel.state.getSnapshot()
+      return snapshot.open && snapshot.view === 'terminal'
+    },
     subscribe: (listener) => panel.state.subscribe(listener),
   }
   /** Shells the Host reported for the current Session, as the Settings table offers them. */
@@ -459,7 +473,7 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
       order: 10,
       label: () => t('button.label'),
       locale: NS,
-      inject: () => ({ toggle: panel.toggle, hooks: { open: openFlag } }),
+      inject: () => ({ toggle: panel.toggleTerminal, hooks: { open: openFlag } }),
     }, TerminalButton)),
     'sidebar-terminal-idea: rail button',
   )
@@ -468,8 +482,11 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
     () => ctx.slots.inject('shell.bottom', () => ctx.slots.register({
       name: 'shell.bottom',
       locale: NS,
-      inject: () => ({ panel, closeTab: panel.closeTab }),
-      children: { 'sidebar.terminal.panel': { kind: 'single', scope: 'session-maybe' } },
+      inject: () => ({ panel, closeTab: panel.closeTab, showGraph: () => panel.showView('graph') }),
+      children: {
+        'sidebar.terminal.panel': { kind: 'single', scope: 'session-maybe' },
+        'sidebar.gitHistory.panel': { kind: 'single', scope: 'session-maybe' },
+      },
     }, TerminalPanel)),
     'sidebar-terminal-idea: bottom panel',
   )
@@ -487,6 +504,30 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
       }),
     }, TerminalBody)),
     'sidebar-terminal-idea: terminal body',
+  )
+
+  // The graph reads the workspace of the Session the panel is showing, so it
+  // takes the same child seat the terminal does: `shell.bottom` has no Session
+  // of its own.
+  ctx.effect(
+    () => ctx.slots.inject('sidebar.gitHistory.panel', () => ctx.slots.register({
+      name: 'sidebar.gitHistory.panel',
+      locale: NS,
+      inject: (sessionId) => ({
+        sessionId,
+        reader: {
+          read: async (id, path, signal) => {
+            const result = await ctx.remote.workspaceFiles.read(id, path, {}, signal)
+            return result.ok ? { ok: true, value: { text: result.value.text } } : result
+          },
+        },
+        refresh: (id: SessionId) => {
+          const root = ctx.sessions.list.getSnapshot().byId[id]?.cwd
+          if (root !== undefined) (ctx.emit as (name: string, payload: string) => void)('sidebar-idea/git-history', root)
+        },
+      }),
+    }, GitHistoryBody)),
+    'sidebar-git-history: graph body',
   )
 
   // The shell table belongs to Settings, not to the panel: the panel is the tab
@@ -548,5 +589,6 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
     }
   }, 'sidebar-terminal-idea: shortcut')
 
-  return { toggle: panel.toggle }
+  ctx.reflect.provide('sidebarTerminalIdea', { toggle: panel.toggle, showGraph: () => panel.showView('graph'), toggleGraph: panel.toggleGraph, panel } satisfies SidebarTerminalActions)
+  return { toggle: panel.toggle, showGraph: () => panel.showView('graph'), toggleGraph: panel.toggleGraph, panel }
 }

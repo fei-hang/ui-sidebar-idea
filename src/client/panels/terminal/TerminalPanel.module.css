@@ -89,6 +89,17 @@
   padding-left: 0;
 }
 
+/* The graph covers the body rather than replacing it, so the terminal under it
+   keeps its screen and its Host binding while the graph is open. */
+.graph {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background: #0d1117;
+}
+
 /* Grab strip: thin, invisible, and the only resize affordance. */
 .handle {
   flex: none;

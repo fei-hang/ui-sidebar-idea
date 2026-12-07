@@ -12,6 +12,8 @@ import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client
 /** Shortest and tallest panel heights, in pixels. */
 const MIN_HEIGHT = 120
 const MAX_HEIGHT = 720
+export type BottomView = 'terminal' | 'graph'
+
 /** Height a freshly opened panel starts at. */
 const DEFAULT_HEIGHT = 280
 /** Where the shell list is remembered between page loads. */
@@ -47,6 +49,8 @@ export interface TerminalTab {
 export interface TerminalPanelState {
   /** Whether the panel is showing; a closed panel reserves no page height. */
   readonly open: boolean
+  /** Which view the bottom panel shows: terminal tabs or the git-history graph. */
+  readonly view: BottomView
   /** Panel height in pixels, owned by the drag handle at its top edge. */
   readonly height: number
   /** Open terminal tabs, in tab-bar order. */
@@ -75,6 +79,12 @@ export interface TerminalPanel {
   open(): void
   /** Close the panel. */
   close(): void
+  /** Show one view, opening the panel and leaving its height alone. */
+  showView(view: BottomView): void
+  /** Open the terminal view, switch back to it, or close the panel when it already shows it. */
+  toggleTerminal(): void
+  /** Open the graph view, switch to it, or close the panel when it already shows it. */
+  toggleGraph(): void
   /**
    * Set the panel height, clamped to the supported range.
    * @param height - requested height in pixels.
@@ -237,6 +247,7 @@ export function clampHeight(height: number): number {
 export function createTerminalPanel(): TerminalPanel {
   const state = createSnapshotStore<TerminalPanelState>({
     open: false,
+    view: 'terminal',
     height: DEFAULT_HEIGHT,
     tabs: [],
     activeTab: undefined,
@@ -250,6 +261,7 @@ export function createTerminalPanel(): TerminalPanel {
     const current = state.getSnapshot()
     const merged = { ...current, ...next }
     if (merged.open === current.open
+      && merged.view === current.view
       && merged.height === current.height
       && merged.tabs === current.tabs
       && merged.activeTab === current.activeTab
@@ -267,6 +279,25 @@ export function createTerminalPanel(): TerminalPanel {
     },
     close: () => {
       patch({ open: false })
+    },
+    showView: (view) => {
+      patch({ open: true, view })
+    },
+    toggleTerminal: () => {
+      const current = state.getSnapshot()
+      // A closed panel opens on the terminal, a panel showing the graph is
+      // switched back to it, and a panel already showing the terminal closes.
+      // Opening and then toggling would be two writes, and the second one would
+      // shut the panel the first just opened.
+      if (!current.open) patch({ open: true, view: 'terminal' })
+      else if (current.view !== 'terminal') patch({ view: 'terminal' })
+      else patch({ open: false })
+    },
+    toggleGraph: () => {
+      const current = state.getSnapshot()
+      if (!current.open) patch({ open: true, view: 'graph' })
+      else if (current.view !== 'graph') patch({ view: 'graph' })
+      else patch({ open: false })
     },
     resize: (height) => {
       patch({ height: clampHeight(height) })

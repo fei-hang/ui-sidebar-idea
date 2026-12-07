@@ -16,6 +16,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { applyShell } from './shell/index.ts'
 import { applyFiles } from './panels/files/index.ts'
 import { applyTerminal } from './panels/terminal/index.ts'
+import { applyGitHistory } from './assets/git-history.ts'
 import type { SidebarRailActions } from './status/rail.ts'
 import type { SidebarFilesActions } from './panels/files/actions.ts'
 
@@ -49,7 +50,8 @@ export const inject = [
 export function apply(ctx: ClientContext): void {
   const shell = applyShell(ctx)
   applyFiles(ctx, shell.select)
-  applyTerminal(ctx)
+  const terminal = applyTerminal(ctx)
+  applyGitHistory(ctx, terminal.panel)
 }
 
 export type { SidebarRailActions, SidebarFilesActions }
