@@ -2,13 +2,19 @@
 .screen {
   width: 100%;
   height: 100%;
-  padding: 4px 8px 8px;
-  box-sizing: border-box;
   overflow: hidden;
 }
 
+/* The padding lives on .xterm, not on the box above it. The fit addon measures
+   the parent's height but subtracts only the padding it finds on .xterm, so
+   padding parked on the parent is ignored: it keeps proposing one row too many
+   and the last row falls past the box, where overflow:hidden slices it in half.
+   With border-box and the padding here, the addon subtracts exactly the space it
+   is not allowed to use, so the grid always ends inside the box. */
 .screen :global(.xterm) {
   height: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px 8px;
 }
 
 .screen :global(.xterm-viewport) {

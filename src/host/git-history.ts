@@ -1,16 +1,36 @@
 /**
- * Host half of the git-history panel: collect the workspace's real history.
+ * Host half of the git-history panel: find the workspace's repositories and
+ * collect their real history.
  *
  * The browser cannot read a git repository by itself — objects are zlib-packed
- * and `.git` is off limits — so the Host runs git and publishes a JSON snapshot
- * into the repository. The Client reads that snapshot back through the existing
+ * and `.git` is off limits — so the Host runs git and publishes JSON snapshots
+ * into the workspace. The Client reads them back through the existing
  * `workspaceFiles` Remote, which is why this plugin needs no Remote namespace of
  * its own.
+ *
+ * The scan is triggered over HTTP, not over a Cordis event. An event is emitted
+ * on the fiber that raises it, and this plugin's browser and Host halves are two
+ * separate fibers on two sides of the page boundary: an `emit` from the Client
+ * never reached the Host listener, so the panel sat on "scanning" until its
+ * timeout. The route below is the channel that actually crosses.
+ *
+ * A workspace is often a container rather than a repository: several projects
+ * side by side, each with its own `.git`. The scan therefore walks the tree down
+ * to `MAX_DEPTH` levels, counting from the workspace root (level zero), and
+ * stops descending the moment a directory holds `.git`: that directory is a
+ * repository, and its own submodules and vendored checkouts are its business.
  *
  * Node builtins are imported lazily and typed locally: this package carries no
  * `@types/node`, and the Host build already targets Node.
  */
 import type { Context } from '@deepseek-ai/cordis'
+
+/**
+ * Required Host service: the route carrier. Declaring it keeps the fiber from
+ * mounting before the web server exists, which is what makes `ctx.webServer`
+ * readable in `apply`.
+ */
+export const inject = ['webServer']
 
 /** One commit as the panel draws it. */
 export interface GitCommit {
@@ -28,7 +48,7 @@ export interface GitCommit {
   readonly refs: readonly string[]
 }
 
-/** The snapshot the Client renders. */
+/** The snapshot the Client renders for one repository. */
 export interface GitSnapshot {
   /** Working directory the history was read from. */
   readonly root: string
@@ -40,8 +60,54 @@ export interface GitSnapshot {
   readonly takenAt: string
 }
 
-/** Where the snapshot is published, relative to the repository root. */
-export const SNAPSHOT_FILE = '.git/dsh-history.json'
+/** One repository the scan found, as the index lists it. */
+export interface GitRepository {
+  /** Path relative to the workspace root, forward slashes; empty for the root itself. */
+  readonly root: string
+  /** Directory name, or the workspace directory's own name for the root. */
+  readonly name: string
+  /** Current branch, or a short hash when HEAD is detached. */
+  readonly head: string
+  /** Snapshot file, relative to the workspace root. */
+  readonly file: string
+}
+
+/** The index the Client reads before any snapshot. */
+export interface GitIndex {
+  /** Workspace the scan ran in. */
+  readonly workspace: string
+  /** When the scan finished, ISO 8601. */
+  readonly takenAt: string
+  /** Repositories found, ordered by their path inside the workspace. */
+  readonly repos: readonly GitRepository[]
+}
+
+/** Where the index is published, relative to the workspace root. */
+export const INDEX_FILE = '.dsh/git-history/index.json'
+
+/** Directory holding one snapshot per repository, relative to the workspace root. */
+const SNAPSHOT_DIR = '.dsh/git-history'
+
+/** The route the Client asks for a scan on. */
+export const SCAN_PATH = '/_sidebar-idea/git-history/scan'
+
+/**
+ * How far below the workspace root the scan looks. The root itself is level 0,
+ * so a repository in `<root>/a/b/c` is found at depth 3.
+ */
+const MAX_DEPTH = 3
+
+/** How many repositories one scan collects; a huge tree stops instead of hanging. */
+const MAX_REPOS = 40
+
+/** How many repositories are read at once. */
+const CONCURRENCY = 4
+
+/** Directory names that never hold a project worth scanning. */
+const SKIP = new Set([
+  'node_modules', 'bower_components', 'dist', 'build', 'out', 'target',
+  'vendor', 'venv', '__pycache__', 'coverage', 'Pods', 'DerivedData',
+])
 
 /** The slice of `node:child_process` this module uses. */
 interface ChildProcessModule {
@@ -53,15 +119,28 @@ interface ChildProcessModule {
   ) => void
 }
 
+/** One directory entry, as `readdir` reports it with `withFileTypes`. */
+interface DirentLike {
+  /** Entry name, without its directory. */
+  readonly name: string
+  /** Whether the entry is a directory (a junction reports false here). */
+  isDirectory: () => boolean
+  /** Whether the entry is a symbolic link or a Windows junction. */
+  isSymbolicLink: () => boolean
+}
+
 /** The slice of `node:fs/promises` this module uses. */
 interface FsPromisesModule {
   mkdir: (path: string, options: { recursive: boolean }) => Promise<string | undefined>
   writeFile: (path: string, data: string, encoding: 'utf8') => Promise<void>
+  readdir: (path: string, options: { withFileTypes: true }) => Promise<DirentLike[]>
 }
 
 /** The slice of `node:path` this module uses. */
 interface PathModule {
   join: (...parts: string[]) => string
+  basename: (path: string) => string
+  relative: (from: string, to: string) => string
 }
 
 /** Field and record separators that cannot appear in a subject or author name. */
@@ -84,8 +163,8 @@ async function git(cwd: string, args: readonly string[]): Promise<string | undef
 }
 
 /**
- * Read a workspace's history.
- * @param root - working directory to read.
+ * Read one repository's history.
+ * @param root - repository working directory.
  * @returns the snapshot, or undefined when the directory is not a git repository.
  */
 export async function collectHistory(root: string): Promise<GitSnapshot | undefined> {
@@ -96,9 +175,6 @@ export async function collectHistory(root: string): Promise<GitSnapshot | undefi
     ? (await git(root, ['rev-parse', '--short', 'HEAD']))?.trim() ?? ''
     : branch
   const log = await git(root, [
-    // `--all` minus the stash refs: a stash is a saved working state, not a
-    // commit on any branch, and drawing it as one would put a commit in the
-    // graph that no branch actually reaches.
     // Branches, tags and remotes, but never the stash: `--all` includes
     // refs/stash, and a stash is a saved working state rather than a commit on
     // any branch, so drawing it would put a node in the graph that no branch
@@ -128,34 +204,188 @@ export async function collectHistory(root: string): Promise<GitSnapshot | undefi
 }
 
 /**
- * Publish a fresh snapshot for one workspace, if it is a repository.
+ * Walk the workspace and collect every repository up to `MAX_DEPTH`.
  *
- * The file goes inside `.git`, which is part of the working tree: the Client
- * reads it back through `workspaceFiles`, and that service refuses any path the
- * workspace root does not contain.
- * @param root - workspace directory.
- * @returns the snapshot, or undefined when there is nothing to publish.
+ * The depth limit counts from the workspace root, and a repository ends that
+ * branch of the walk: its own submodules and vendored checkouts are never
+ * scanned on top of it. Hidden directories and the usual build-output names are
+ * skipped, and symbolic links are never followed, so the walk cannot loop.
+ * @param workspace - workspace root to scan.
+ * @returns each repository's path relative to the workspace, with its name.
  */
-export async function refreshHistory(root: string): Promise<GitSnapshot | undefined> {
-  const snapshot = await collectHistory(root)
-  if (snapshot === undefined) return undefined
-  const { mkdir, writeFile } = await import('node:fs/promises') as unknown as FsPromisesModule
-  const { join } = await import('node:path') as unknown as PathModule
-  const file = join(root, ...SNAPSHOT_FILE.split('/'))
-  await mkdir(join(root, '.git'), { recursive: true })
-  await writeFile(file, JSON.stringify(snapshot), 'utf8')
-  return snapshot
+async function findRepositories(workspace: string): Promise<{ root: string; name: string }[]> {
+  const { readdir } = await import('node:fs/promises') as unknown as FsPromisesModule
+  const { join, basename, relative } = await import('node:path') as unknown as PathModule
+  const found: { root: string; name: string }[] = []
+  const queue: { dir: string; depth: number }[] = [{ dir: workspace, depth: 0 }]
+  while (queue.length > 0 && found.length < MAX_REPOS) {
+    const next = queue.shift()
+    if (next === undefined) break
+    const entries = await readdir(next.dir, { withFileTypes: true }).catch(() => [] as DirentLike[])
+    if (entries.some(entry => entry.name === '.git')) {
+      found.push({
+        root: relative(workspace, next.dir).replaceAll('\\', '/'),
+        name: basename(next.dir),
+      })
+      // A repository ends this branch: do not look inside it.
+      continue
+    }
+    if (next.depth >= MAX_DEPTH) continue
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+      if (entry.name.startsWith('.') || SKIP.has(entry.name)) continue
+      queue.push({ dir: join(next.dir, entry.name), depth: next.depth + 1 })
+    }
+  }
+  return found
 }
 
 /**
- * Host plugin body. The Client names the workspace it is showing, because only
- * the Client knows which Session is on screen.
- * @param ctx - Host context.
+ * Turn a repository's workspace-relative path into a file name.
+ *
+ * Two repositories can share a directory name, and a path can hold characters
+ * a file name cannot, so the readable part is sanitised and a short hash of the
+ * whole path keeps the names apart.
+ * @param root - path relative to the workspace root; empty for the root itself.
+ * @returns a stable file name stem.
+ */
+function slugOf(root: string): string {
+  const text = root === '' ? 'workspace' : root
+  let hash = 0x811c9dc5
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  const readable = text.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 40)
+  return `${readable === '' ? 'repo' : readable}-${hash.toString(16).padStart(8, '0')}`
+}
+
+/**
+ * Scan a workspace and publish an index plus one snapshot per repository.
+ *
+ * The index is written even when nothing was found, so the Client can tell
+ * "scanned, this workspace holds no repository" apart from "never scanned".
+ * @param workspace - workspace root to scan.
+ * @returns the published index.
+ */
+export async function scanWorkspace(workspace: string): Promise<GitIndex> {
+  const { mkdir, writeFile } = await import('node:fs/promises') as unknown as FsPromisesModule
+  const { join } = await import('node:path') as unknown as PathModule
+  const found = await findRepositories(workspace)
+  // The directory has to exist before any worker writes into it.
+  await mkdir(join(workspace, ...SNAPSHOT_DIR.split('/')), { recursive: true })
+  const pending = [...found]
+  const repos: GitRepository[] = []
+  const work = async (): Promise<void> => {
+    for (;;) {
+      const item = pending.shift()
+      if (item === undefined) return
+      const dir = item.root === '' ? workspace : join(workspace, ...item.root.split('/'))
+      const snapshot = await collectHistory(dir)
+      if (snapshot === undefined) continue
+      const file = `${SNAPSHOT_DIR}/${slugOf(item.root)}.json`
+      await writeFile(join(workspace, ...file.split('/')), JSON.stringify(snapshot), 'utf8')
+      repos.push({ root: item.root, name: item.name, head: snapshot.head, file })
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, found.length)) }, work))
+  repos.sort((left, right) => left.root.localeCompare(right.root))
+  const index: GitIndex = { workspace, takenAt: new Date().toISOString(), repos }
+  await writeFile(join(workspace, ...INDEX_FILE.split('/')), JSON.stringify(index), 'utf8')
+  return index
+}
+
+/** The slice of the request this route reads. */
+interface ScanRequest {
+  /** Request URL, carrying the workspace to scan as a query parameter. */
+  readonly url?: string
+}
+
+/** The slice of the response this route writes. */
+interface ScanResponse {
+  writeHead: (status: number, headers: Record<string, string>) => void
+  end: (body?: string) => void
+}
+
+/** The slice of `webServer` this module uses. */
+interface WebServerLike {
+  readonly protocol?: string
+  register: (route: {
+    kind: 'exact'
+    path: string
+    handler: (req: ScanRequest, res: ScanResponse) => void
+  }) => () => void
+}
+
+/**
+ * Read the workspace to scan from a request URL.
+ * @param url - request URL, possibly with a query string.
+ * @returns the decoded path, or undefined when the request names none.
+ */
+function workspaceOf(url: string | undefined): string | undefined {
+  if (url === undefined) return undefined
+  const query = url.indexOf('?')
+  if (query === -1) return undefined
+  const params = new URLSearchParams(url.slice(query + 1))
+  const root = params.get('root')
+  return root === null || root === '' ? undefined : root
+}
+
+/**
+ * Host plugin body: register the scan route.
+ *
+ * `webServer` is injected rather than looked up, so the route exists as soon as
+ * the fiber mounts; a Host composition without a web server simply never mounts
+ * this half.
+ * @param ctx - Host context carrying `webServer`.
  */
 export function apply(ctx: Context): void {
-  ctx.on('sidebar-idea/git-history' as never, ((root: string) => {
-    void refreshHistory(root).catch((error: unknown) => {
-      ctx.logger.warn('git-history collection failed', error)
+  ctx.effect(() => {
+    // Injected above, so the property is normally present; the lookup keeps the
+    // route working in a composition that hands the service over late.
+    const web = (ctx as unknown as { webServer?: WebServerLike }).webServer
+      ?? (() => {
+        try {
+          return ctx.get('webServer') as WebServerLike | undefined
+        } catch {
+          return undefined
+        }
+      })()
+    if (web === undefined) {
+      ctx.logger.warn('git-history: no webServer; the panel cannot request a scan')
+      return () => {}
+    }
+    return web.register({
+      kind: 'exact',
+      path: SCAN_PATH,
+      handler: (req, res) => {
+        // The route writes into the workspace it is given, so it sits behind the
+        // same browser authentication the Harness index uses. A Host without a
+        // connection service (a bare CLI composition) has no browser boundary to
+        // enforce, and the check is skipped.
+        let connection: { authorizeIndex?: (req: unknown, res: unknown, secure: boolean) => boolean } | undefined
+        try {
+          connection = ctx.get('connection', false) as typeof connection
+        } catch {
+          connection = undefined
+        }
+        if (connection !== undefined && typeof connection.authorizeIndex === 'function'
+          && !connection.authorizeIndex(req, res, web.protocol === 'https:')) return
+        const root = workspaceOf(req.url)
+        if (root === undefined) {
+          res.writeHead(400, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+          res.end(JSON.stringify({ error: 'root is required' }))
+          return
+        }
+        void scanWorkspace(root).then((index) => {
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+          res.end(JSON.stringify(index))
+        }).catch((error: unknown) => {
+          ctx.logger.warn('git-history scan failed', error)
+          res.writeHead(500, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+          res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+        })
+      },
     })
-  }) as never)
+  }, 'sidebar-git-history: scan route')
 }

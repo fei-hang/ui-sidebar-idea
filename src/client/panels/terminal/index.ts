@@ -66,6 +66,12 @@ const MAX_RECOVERIES = 3
  */
 const OPEN_COMMAND = 'sidebarTerminalIdea.terminal' as ShortcutCommandId
 
+/**
+ * The Host route that scans a workspace for repositories. The Host half of this
+ * plugin registers it; the graph body asks for a scan through it.
+ */
+const SCAN_PATH = '/_sidebar-idea/git-history/scan'
+
 /** Copy for the terminal button, the panel, and the emulator's states. */
 export const NS = 'sidebarTerminalIdea'
 
@@ -521,9 +527,22 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
             return result.ok ? { ok: true, value: { text: result.value.text } } : result
           },
         },
-        refresh: (id: SessionId) => {
+        refresh: async (id: SessionId) => {
           const root = ctx.sessions.list.getSnapshot().byId[id]?.cwd
-          if (root !== undefined) (ctx.emit as (name: string, payload: string) => void)('sidebar-idea/git-history', root)
+          if (root === undefined) return
+          // The scan runs on the Host, and a Cordis event raised in this fiber
+          // never reaches it: the browser and Host halves are separate fibers.
+          // The Host half registers this route for exactly this request.
+          try {
+            await fetch(`${SCAN_PATH}?root=${encodeURIComponent(root)}`, {
+              method: 'POST',
+              credentials: 'same-origin',
+              cache: 'no-store',
+            })
+          } catch {
+            // The body falls back to polling the published index, which is the
+            // same answer a failed request would have given it.
+          }
         },
       }),
     }, GitHistoryBody)),

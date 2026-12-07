@@ -38,6 +38,56 @@
   font-size: 12px;
 }
 
+/* The repository column lists every repository the scan found; the branch
+   column beside it describes the one that is selected. */
+.repos {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 160px;
+  overflow-y: auto;
+  border-right: 1px solid #21262d;
+  background: #0b0f14;
+}
+
+.repoRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 1px solid #161b22;
+  background: transparent;
+  color: #c9d1d9;
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.repoRow:hover {
+  background: rgba(88, 166, 255, .12);
+}
+
+.repoRowActive {
+  background: rgba(88, 166, 255, .20);
+}
+
+.repoName {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repoHead {
+  overflow: hidden;
+  color: #6e7681;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .branches {
   display: flex;
   flex: none;

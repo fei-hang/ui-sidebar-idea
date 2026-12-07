@@ -2,10 +2,12 @@
  * The interactive git-history graph, drawn natively in React.
  *
  * The picture is the same one the original standalone page drew, but the data is
- * real: the Host runs git and publishes a snapshot into the workspace, and this
- * component receives those commits as props. Nothing here invents history.
+ * real: the Host scans the workspace for repositories, runs git in each of them,
+ * and publishes one snapshot per repository. This component receives those
+ * repositories as props and draws the one that is selected.
  */
 import { useMemo, useRef, useState, type ReactNode } from 'react'
+import type { LoadedRepository } from './GitHistoryBody.tsx'
 import css from './GitHistoryPanel.module.css'
 
 /** One commit, as the Host read it from `git log`. */
@@ -24,7 +26,7 @@ export interface GitCommit {
   readonly refs: readonly string[]
 }
 
-/** The snapshot the Host published. */
+/** The snapshot the Host published for one repository. */
 export interface GitSnapshot {
   /** Working directory the history was read from. */
   readonly root: string
@@ -32,7 +34,7 @@ export interface GitSnapshot {
   readonly head: string
   /** Commits, newest first. */
   readonly commits: readonly GitCommit[]
-  /** When the snapshot was taken, ISO 8601. */
+  /** When this snapshot was taken, ISO 8601. */
   readonly takenAt: string
 }
 
@@ -55,15 +57,15 @@ function colorOf(branch: string, order: number): string {
   return PALETTE[order % PALETTE.length] as string
 }
 
-/** What the panel shows while there is nothing to draw. */
+/** What the panel is given. */
 export interface GitHistoryPanelProps {
-  /** The published snapshot, or undefined while it is still being read. */
-  readonly snapshot: GitSnapshot | undefined
+  /** Repositories the Host found, each with its snapshot when one was read. */
+  readonly repos: readonly LoadedRepository[]
   /** Whether a read is in flight. */
   readonly loading: boolean
-  /** Why the snapshot could not be read, when it could not. */
+  /** Why the index could not be read, when it could not. */
   readonly error: string | undefined
-  /** Reload the snapshot from the workspace. */
+  /** Reload the index and every snapshot. */
   readonly onRefresh: () => void
 }
 
@@ -109,10 +111,18 @@ function assignLanes(commits: readonly GitCommit[], head: string): { lanes: Map<
 
 /**
  * Draw the git-history graph.
- * @param props - the published snapshot and its loading state.
- * @returns the branch list, the graph, the commit list and the selected commit.
+ * @param props - the repositories the Host found and the loading state.
+ * @returns the repository list, the graph, the commit list and the selected commit.
  */
-export function GitHistoryPanel({ snapshot, loading, error, onRefresh }: GitHistoryPanelProps): ReactNode {
+export function GitHistoryPanel({ repos, loading, error, onRefresh }: GitHistoryPanelProps): ReactNode {
+  const [pickedRepo, setPickedRepo] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string | null>(null)
+  const [hovered, setHovered] = useState<string | null>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const listRef = useRef<HTMLDivElement | null>(null)
+
+  const active = repos.find(entry => entry.repo.root === pickedRepo) ?? repos[0]
+  const snapshot = active?.snapshot
   const commits = useMemo(() => snapshot?.commits ?? [], [snapshot])
   const head = snapshot?.head ?? ''
   const { lanes, max } = useMemo(() => assignLanes(commits, head), [commits, head])
@@ -122,10 +132,6 @@ export function GitHistoryPanel({ snapshot, loading, error, onRefresh }: GitHist
     for (const commit of commits) for (const ref of commit.refs) if (!ref.startsWith('tag: ')) set.add(ref)
     return [...set].sort((left, right) => left.localeCompare(right))
   }, [commits])
-  const [picked, setPicked] = useState<string | null>(null)
-  const [hovered, setHovered] = useState<string | null>(null)
-  const [scrollTop, setScrollTop] = useState(0)
-  const listRef = useRef<HTMLDivElement | null>(null)
 
   const selected = picked !== null && indexOf.has(picked) ? picked : commits[0]?.id ?? null
   const graphWidth = 16 + (max + 1) * LANE_W + 16
@@ -169,8 +175,17 @@ export function GitHistoryPanel({ snapshot, loading, error, onRefresh }: GitHist
     setPicked(id)
   }
 
+  /** Switch to another repository, dropping the selection that belonged to the old one. */
+  const pickRepo = (root: string): void => {
+    setPickedRepo(root)
+    setPicked(null)
+    setHovered(null)
+    setScrollTop(0)
+    if (listRef.current !== null) listRef.current.scrollTop = 0
+  }
+
   if (loading) {
-    return <div className={css.state}>正在读取 Git 历史…</div>
+    return <div className={css.state}>正在扫描工作区前三层的 Git 仓库…</div>
   }
   if (error !== undefined) {
     return (
@@ -180,11 +195,19 @@ export function GitHistoryPanel({ snapshot, loading, error, onRefresh }: GitHist
       </div>
     )
   }
+  if (repos.length === 0) {
+    return (
+      <div className={css.state}>
+        <span>扫描完成：工作区前三层里没有 Git 仓库，或仓库里还没有任何提交。</span>
+        <button type="button" className={css.retry} onClick={onRefresh}>重新扫描</button>
+      </div>
+    )
+  }
   if (snapshot === undefined) {
     return (
       <div className={css.state}>
-        <span>这个工作区不是 Git 仓库，或还没有任何提交。</span>
-        <button type="button" className={css.retry} onClick={onRefresh}>重新读取</button>
+        <span>没有读到这个仓库的历史快照。</span>
+        <button type="button" className={css.retry} onClick={onRefresh}>重新扫描</button>
       </div>
     )
   }
@@ -193,6 +216,22 @@ export function GitHistoryPanel({ snapshot, loading, error, onRefresh }: GitHist
 
   return (
     <div className={css.root}>
+      <div className={css.repos} aria-label="仓库">
+        <div className={css.sectionTitle}>仓库 ({repos.length})</div>
+        {repos.map(entry => (
+          <button
+            key={entry.repo.root === '' ? '.' : entry.repo.root}
+            type="button"
+            className={entry === active ? css.repoRow + ' ' + css.repoRowActive : css.repoRow}
+            title={entry.repo.root === '' ? '工作区根目录' : entry.repo.root}
+            onClick={() => { pickRepo(entry.repo.root) }}
+          >
+            <span className={css.repoName}>{entry.repo.name}</span>
+            <span className={css.repoHead}>{entry.snapshot?.head ?? '—'}</span>
+          </button>
+        ))}
+      </div>
+
       <div className={css.branches} aria-label="分支">
         <div className={css.sectionTitle}>分支</div>
         {branches.map(branch => (
