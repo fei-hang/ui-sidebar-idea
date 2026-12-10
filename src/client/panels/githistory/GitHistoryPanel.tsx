@@ -318,6 +318,10 @@ export function GitHistoryPanel({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
+  // The branch the newest read was asked for. Clicks land faster than git
+  // answers, so a slower reply for a branch the reader already left is dropped
+  // instead of flashing its history over the one on screen.
+  const wanted = useRef<string | null>(null)
 
   /**
    * Move the picture to the list's offset without a React render.
@@ -403,6 +407,7 @@ export function GitHistoryPanel({
    * @param root - the repository's path inside the workspace.
    */
   const pickRepo = (root: string): void => {
+    wanted.current = null
     setPickedRepo(root)
     setPicked(null)
     setHovered(null)
@@ -421,11 +426,13 @@ export function GitHistoryPanel({
    */
   const openBranch = (branch: GitBranch): void => {
     if (branch.current) {
+      wanted.current = null
       setViewBranch(null)
       setPicked(null)
       return
     }
     if (viewBranch === branch.name) return
+    wanted.current = branch.name
     setViewBranch(branch.name)
     setPicked(null)
     setHovered(null)
@@ -434,9 +441,11 @@ export function GitHistoryPanel({
     if (listRef.current !== null) listRef.current.scrollTop = 0
     syncGraph(0)
     void loadBranch(active?.root ?? '', branch.name).then((next) => {
+      if (wanted.current !== branch.name) return
       setBranchSnapshot(next)
       setLoadingRev(null)
     }).catch((reason: unknown) => {
+      if (wanted.current !== branch.name) return
       setLoadingRev(null)
       setViewBranch(null)
       setNotice({ ok: false, message: reason instanceof Error ? reason.message : String(reason) })
