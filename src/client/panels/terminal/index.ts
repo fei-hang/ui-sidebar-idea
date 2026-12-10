@@ -579,7 +579,7 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
         // The one route that changes the repository, so it carries a body and
         // its answer says what happened rather than only what the history is.
         runAction: async (
-          id: SessionId, repo: string, action: GitAction, branch: string,
+          id: SessionId, repo: string, action: GitAction, branch: string, base = '',
         ): Promise<GitActionResult> => {
           const root = workspaceOf(id)
           const response = await fetch(ACTION_PATH, {
@@ -587,7 +587,7 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
             credentials: 'same-origin',
             cache: 'no-store',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ root, repo, action, branch }),
+            body: JSON.stringify({ root, repo, action, branch, base }),
           })
           const text = await response.text()
           let parsed: unknown

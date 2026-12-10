@@ -137,3 +137,39 @@ describe('branch operations', () => {
     expect(run(repo, ['rev-list', '--count', 'origin/main..main']).trim()).toBe('0')
   })
 })
+
+describe('branch operations from a chosen row', () => {
+  it('creates a branch from the branch that was clicked, not from HEAD', async () => {
+    run(repo, ['checkout', '-q', 'main'])
+    // `topic` is one commit ahead of `main`; a branch made from it has to carry
+    // that commit, which is what makes the menu's label true.
+    const result = await runBranchAction(repo, 'create', 'from-topic', 'topic')
+
+    expect(result.ok).toBe(true)
+    expect(run(repo, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()).toBe('from-topic')
+    expect(run(repo, ['rev-list', '--count', 'main..from-topic']).trim()).toBe('1')
+    await runBranchAction(repo, 'checkout', 'main')
+  })
+
+  it('updates the checked-out branch without switching away from it', async () => {
+    run(other, ['fetch', '-q', 'origin'])
+    run(other, ['checkout', '-q', '-B', 'main', 'origin/main'])
+    commit(other, 'upstream-again')
+    run(other, ['push', '-q', 'origin', 'main'])
+
+    const before = run(repo, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()
+    const result = await runBranchAction(repo, 'update', 'main')
+
+    expect(result.ok).toBe(true)
+    expect(before).toBe('main')
+    expect(run(repo, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()).toBe('main')
+    expect(run(repo, ['rev-list', '--count', 'origin/main..main']).trim()).toBe('0')
+  })
+
+  it('reports a missing branch instead of guessing one', async () => {
+    const result = await runBranchAction(repo, 'update', 'no-such-branch')
+
+    expect(result.ok).toBe(false)
+    expect(result.message).not.toBe('')
+  })
+})

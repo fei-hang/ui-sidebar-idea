@@ -371,16 +371,27 @@ export interface GitActionResult {
  * @param root - repository working directory.
  * @param action - `checkout`, `update`, or `create`.
  * @param branch - branch to act on; a new branch's name for `create`.
+ * @param base - branch `create` starts from; the checked-out branch when omitted.
  * @returns whether it worked, with the line to show.
  */
 export async function runBranchAction(
-  root: string, action: string, branch: string,
+  root: string, action: string, branch: string, base = '',
 ): Promise<GitActionResult> {
   if (branch.trim() === '') return { ok: false, message: '没有指定分支。' }
   if (action === 'create') {
-    const created = await gitRun(root, ['checkout', '-b', branch])
+    // The new branch starts from the branch the reader right-clicked, which is
+    // not necessarily the checked-out one: "create from here" has to mean the
+    // row that was clicked, or the menu would be lying about its own label.
+    const created = base === ''
+      ? await gitRun(root, ['checkout', '-b', branch])
+      : await gitRun(root, ['checkout', '-b', branch, base])
     return created.ok
-      ? { ok: true, message: `已从当前分支建立 ${branch} 并签出。` }
+      ? {
+        ok: true,
+        message: base === ''
+          ? `已从当前分支建立 ${branch} 并签出。`
+          : `已从 ${base} 建立 ${branch} 并签出。`,
+      }
       : { ok: false, message: created.message }
   }
   const branches = await listBranches(root)
@@ -406,8 +417,14 @@ export async function runBranchAction(
       : { ok: false, message: tracked.message }
   }
   if (action === 'update') {
-    const switched = await gitRun(root, ['checkout', local])
-    if (!switched.ok) return { ok: false, message: switched.message }
+    // Updating the checked-out branch is the common case, and it needs no
+    // switch: checking out the branch already on screen would only make git
+    // rewrite the same files back into place.
+    const onIt = branches.find(entry => entry.current && !entry.remote)?.name === local
+    if (!onIt) {
+      const switched = await gitRun(root, ['checkout', local])
+      if (!switched.ok) return { ok: false, message: switched.message }
+    }
     const upstream = await gitRun(root, ['rev-parse', '--abbrev-ref', `${local}@{upstream}`])
     if (!upstream.ok) {
       const fetched = await gitRun(root, ['fetch', '--all', '--prune'])
@@ -717,10 +734,17 @@ export function apply(ctx: Context): void {
         handler: (req, res) => {
           if (!allowed(req, res)) return
           void bodyOf(req).then((body) => {
-            const job = (body ?? {}) as { root?: unknown; repo?: unknown; action?: unknown; branch?: unknown }
+            const job = (body ?? {}) as {
+              root?: unknown
+              repo?: unknown
+              action?: unknown
+              branch?: unknown
+              base?: unknown
+            }
             const root = typeof job.root === 'string' ? job.root : ''
             const action = typeof job.action === 'string' ? job.action : ''
             const branch = typeof job.branch === 'string' ? job.branch : ''
+            const base = typeof job.base === 'string' ? job.base : ''
             if (root === '' || action === '' || branch === '') {
               res.writeHead(400, JSON_HEADERS)
               res.end(JSON.stringify({ ok: false, message: '缺少参数。' }))
@@ -728,7 +752,7 @@ export function apply(ctx: Context): void {
             }
             const repo = typeof job.repo === 'string' ? job.repo : ''
             return repoDir(root, repo)
-              .then(dir => runBranchAction(dir, action, branch))
+              .then(dir => runBranchAction(dir, action, branch, base))
               .then((result) => {
                 // The working tree may have changed, so the workspace's cached
                 // scan is dropped: the next read has to see the new HEAD.

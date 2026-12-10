@@ -41,10 +41,11 @@ export interface GitHistoryBodyProps {
    * @param repo - repository path relative to the workspace.
    * @param action - the operation to run.
    * @param branch - branch to act on, or the new branch's name.
+   * @param base - branch a new branch starts from; the checked-out one when omitted.
    * @returns whether it worked, with the line to show.
    */
   readonly runAction: (
-    sessionId: SessionId, repo: string, action: GitAction, branch: string,
+    sessionId: SessionId, repo: string, action: GitAction, branch: string, base?: string,
   ) => Promise<GitActionResult>
 }
 
@@ -98,7 +99,7 @@ export function GitHistoryBody({ sessionId, scan, loadBranch, runAction }: GitHi
       error={error}
       onRefresh={reload}
       loadBranch={(repo, rev) => loadBranch(sessionId as SessionId, repo, rev)}
-      runAction={(repo, action, branch) => runAction(sessionId as SessionId, repo, action, branch)}
+      runAction={(repo, action, branch, base) => runAction(sessionId as SessionId, repo, action, branch, base)}
     />
   )
 }

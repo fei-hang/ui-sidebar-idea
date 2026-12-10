@@ -195,9 +195,12 @@ export interface GitHistoryPanelProps {
    * @param repo - repository path relative to the workspace.
    * @param action - the operation to run.
    * @param branch - branch to act on, or the new branch's name.
+   * @param base - branch a new branch starts from; the checked-out one when omitted.
    * @returns whether it worked, with the line to show.
    */
-  readonly runAction: (repo: string, action: GitAction, branch: string) => Promise<GitActionResult>
+  readonly runAction: (
+    repo: string, action: GitAction, branch: string, base?: string,
+  ) => Promise<GitActionResult>
 }
 
 /**
@@ -457,11 +460,12 @@ export function GitHistoryPanel({
    * changed is what the graph draws.
    * @param action - the operation to run.
    * @param branch - branch to act on, or the new branch's name.
+   * @param base - branch a new branch starts from.
    */
-  const act = (action: GitAction, branch: string): void => {
+  const act = (action: GitAction, branch: string, base = ''): void => {
     setBusy(true)
     setNotice(null)
-    void runAction(active?.root ?? '', action, branch).then((result) => {
+    void runAction(active?.root ?? '', action, branch, base).then((result) => {
       setBusy(false)
       setNotice({ ok: result.ok, message: result.message })
       if (!result.ok) return
@@ -492,7 +496,7 @@ export function GitHistoryPanel({
       setNotice({ ok: false, message: '分支名不能为空。' })
       return
     }
-    act('create', name)
+    act('create', name, asked.from)
   }
 
   /**
@@ -608,9 +612,9 @@ export function GitHistoryPanel({
         onClick={() => { openBranch(branch) }}
         onContextMenu={(event) => {
           event.preventDefault()
-          // The checked-out branch has nothing to check out or create from
-          // itself, so its menu would only repeat what the panel already shows.
-          if (branch.current) return
+          // Every branch answers a right-click, the checked-out one included: it
+          // has no checkout of its own, but it is the one branch a reader most
+          // often wants to update or branch off.
           setMenu({ at: { x: event.clientX, y: event.clientY }, branch })
         }}
       >
@@ -634,15 +638,21 @@ export function GitHistoryPanel({
     return left.name.localeCompare(right.name)
   })
 
+  // Every row offers only what it can actually do: the checked-out branch has
+  // nothing to check out, a remote branch already lands on its newest commit
+  // when it is checked out, and the branch a new one starts from is the row the
+  // reader clicked rather than a fixed "current branch".
   const menuItems: MenuEntry[] = menu === null
     ? []
     : [
-      { id: 'checkout', label: menu.branch.remote ? '签出（建立本地分支）' : '签出' },
-      // Checking out a remote branch already lands on the newest commit it has,
-      // so "check out and update" would be the same command with extra waiting.
-      ...(menu.branch.remote ? [] : [{ id: 'update', label: '签出并更新（rebase）' }]),
+      ...(menu.branch.current
+        ? []
+        : [{ id: 'checkout', label: menu.branch.remote ? '签出（建立本地分支）' : '签出' }]),
+      ...(menu.branch.remote
+        ? []
+        : [{ id: 'update', label: menu.branch.current ? '更新（rebase）' : '签出并更新（rebase）' }]),
       { type: 'separator', id: 'separator-create' },
-      { id: 'create', label: '从当前分支建立新分支并签出' },
+      { id: 'create', label: '从 ' + menu.branch.name + ' 新建分支并签出' },
     ]
 
   return (
@@ -815,8 +825,8 @@ export function GitHistoryPanel({
             return
           }
           if (id === 'create') {
-            setPromptName(local)
-            setPrompt({ kind: 'create', from: head })
+            setPromptName('')
+            setPrompt({ kind: 'create', from: target.name })
           }
         }}
         onClose={() => { setMenu(null) }}
@@ -842,7 +852,7 @@ export function GitHistoryPanel({
             <div className={css.dialogText}>
               {prompt.kind === 'remote'
                 ? '本地已经有 ' + prompt.local + '，它是 ' + prompt.remote + ' 的本地分支。先把它更新到最新再签出吗？'
-                : '从当前分支 ' + prompt.from + ' 建立新分支并签出，工作区会跟着切换过去。'}
+                : '从 ' + prompt.from + ' 建立新分支并签出，工作区会跟着切换过去。'}
             </div>
             {prompt.kind === 'create' && (
               <input
