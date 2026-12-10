@@ -17,6 +17,10 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
+.active {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
 .button:focus-visible {
   outline: 2px solid var(--dsw-alias-border-l1);
   outline-offset: 1px;

@@ -103,6 +103,13 @@ const MAX_REPOS = 40
 /** How many repositories are read at once. */
 const CONCURRENCY = 4
 
+/**
+ * How many commits of the current branch one scan collects. Large enough that
+ * ordinary repositories reach their root commit; a very long history stops here
+ * rather than shipping an unbounded snapshot to the browser.
+ */
+const MAX_COMMITS = 5000
+
 /** Directory names that never hold a project worth scanning. */
 const SKIP = new Set([
   'node_modules', 'bower_components', 'dist', 'build', 'out', 'target',
@@ -163,27 +170,23 @@ async function git(cwd: string, args: readonly string[]): Promise<string | undef
 }
 
 /**
- * Read one repository's history.
+ * Run one `git log` query and parse its records.
  * @param root - repository working directory.
- * @returns the snapshot, or undefined when the directory is not a git repository.
+ * @param revs - revision arguments: `HEAD`, or the branch/tag/remote selectors.
+ * @returns the commits, newest first within that query; empty when git failed.
  */
-export async function collectHistory(root: string): Promise<GitSnapshot | undefined> {
-  const inside = await git(root, ['rev-parse', '--is-inside-work-tree'])
-  if (inside === undefined || inside.trim() !== 'true') return undefined
-  const branch = (await git(root, ['rev-parse', '--abbrev-ref', 'HEAD']))?.trim()
-  const head = branch === undefined || branch === 'HEAD'
-    ? (await git(root, ['rev-parse', '--short', 'HEAD']))?.trim() ?? ''
-    : branch
+async function readLog(root: string, revs: readonly string[]): Promise<GitCommit[]> {
   const log = await git(root, [
-    // Branches, tags and remotes, but never the stash: `--all` includes
-    // refs/stash, and a stash is a saved working state rather than a commit on
-    // any branch, so drawing it would put a node in the graph that no branch
-    // actually reaches.
-    'log', '--branches', '--tags', '--remotes', '--topo-order', '--max-count=500',
+    // Date order keeps parents after children (so the graph is still valid)
+    // while drawing commits from different branches close to each other. A
+    // strict topo order walks one branch to completion before the others and
+    // leaves dozens of branch lanes open at once; IntelliJ's log uses the same
+    // date-driven, temporally topological order to keep its graph narrow.
+    'log', ...revs, '--date-order', `--max-count=${MAX_COMMITS}`,
     `--pretty=format:%H${FIELD}%P${FIELD}%an${FIELD}%ad${FIELD}%D${FIELD}%s${RECORD}`,
     '--date=format:%Y-%m-%d %H:%M',
   ])
-  if (log === undefined) return undefined
+  if (log === undefined) return []
   const commits: GitCommit[] = []
   for (const record of log.split(RECORD)) {
     const line = record.replace(/^\r?\n/u, '')
@@ -196,9 +199,36 @@ export async function collectHistory(root: string): Promise<GitSnapshot | undefi
       msg: rest.join(FIELD),
       author: author ?? '',
       date: date ?? '',
-      refs: (decorations ?? '').split(',').map(part => part.trim()).filter(part => part !== ''),
+      // `%D` marks the checked-out branch as `HEAD -> name`; keep just the
+      // branch name so the branch list and the current-branch marker see it.
+      refs: (decorations ?? '').split(',')
+        .map(part => part.trim().replace(/^HEAD -> /u, ''))
+        .filter(part => part !== ''),
     })
   }
+  return commits
+}
+
+/**
+ * Read one repository's history.
+ *
+ * Only the commits reachable from the checked-out branch are read. Mixing every
+ * branch into one snapshot produced a diagram of several unrelated tips glued
+ * together, which is not what a "current branch" graph should show; merged
+ * topic branches still appear as their own lanes because they are ancestors of
+ * HEAD, while branches nobody merged do not. Reading HEAD alone also guarantees
+ * the first node is the current branch's tip.
+ * @param root - repository working directory.
+ * @returns the snapshot, or undefined when the directory is not a git repository.
+ */
+export async function collectHistory(root: string): Promise<GitSnapshot | undefined> {
+  const inside = await git(root, ['rev-parse', '--is-inside-work-tree'])
+  if (inside === undefined || inside.trim() !== 'true') return undefined
+  const branch = (await git(root, ['rev-parse', '--abbrev-ref', 'HEAD']))?.trim()
+  const head = branch === undefined || branch === 'HEAD'
+    ? (await git(root, ['rev-parse', '--short', 'HEAD']))?.trim() ?? ''
+    : branch
+  const commits = await readLog(root, ['HEAD'])
   if (commits.length === 0) return undefined
   return { root, head, commits, takenAt: new Date().toISOString() }
 }

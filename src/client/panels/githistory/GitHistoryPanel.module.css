@@ -38,6 +38,37 @@
   font-size: 12px;
 }
 
+/* A drag owns the whole panel: every column keeps the resize cursor and no
+   text is selected as the pointer crosses the commit list. */
+.root[data-resizing] {
+  user-select: none;
+}
+
+.root[data-resizing],
+.root[data-resizing] * {
+  cursor: col-resize !important;
+}
+
+/* Five-pixel grab strip between two columns. It stretches the panel's full
+   height and only paints when hovered or dragged, so the columns stay visually
+   separate by their own borders. */
+.splitter {
+  flex: none;
+  align-self: stretch;
+  width: 5px;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.splitter:hover {
+  background: rgba(88, 166, 255, .35);
+}
+
+.root[data-resizing] .splitter {
+  background: rgba(88, 166, 255, .25);
+}
+
 /* The repository column lists every repository the scan found; the branch
    column beside it describes the one that is selected. */
 .repos {
@@ -147,10 +178,15 @@
   font-size: 10px;
 }
 
+/* The lane column is capped rather than sized by the widest history: past the
+   cap it scrolls sideways so the commit list and detail pane keep their room. */
 .graph {
   flex: none;
   position: relative;
-  overflow: hidden;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
 
 .graph svg {
@@ -164,7 +200,11 @@
   background: #0b0f14;
 }
 
+/* The border and padding are inside the 38px: the graph is positioned with the
+   same 38px pitch, so a row that grew to 49px would make the picture drift away
+   from the list and push the oldest node out of view. */
 .row {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 12px;
