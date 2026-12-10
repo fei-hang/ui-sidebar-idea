@@ -3,13 +3,13 @@
  *
  * The picture is the same one the original standalone page drew, but the data is
  * real: the Host scans the workspace for repositories, runs git in each of them,
- * and publishes one snapshot per repository. This component receives those
- * repositories as props and draws the one that is selected.
+ * and answers with their history. This component receives those repositories
+ * as props and draws the one that is selected.
  */
 import {
   useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode,
 } from 'react'
-import type { LoadedRepository } from './GitHistoryBody.tsx'
+import type { GitRepository } from './snapshot.ts'
 import css from './GitHistoryPanel.module.css'
 
 /** One commit, as the Host read it from `git log`. */
@@ -85,13 +85,13 @@ function colorOf(branch: string, order: number): string {
 
 /** What the panel is given. */
 export interface GitHistoryPanelProps {
-  /** Repositories the Host found, each with its snapshot when one was read. */
-  readonly repos: readonly LoadedRepository[]
+  /** Repositories the Host found, each with the history it read. */
+  readonly repos: readonly GitRepository[]
   /** Whether a read is in flight. */
   readonly loading: boolean
   /** Why the index could not be read, when it could not. */
   readonly error: string | undefined
-  /** Reload the index and every snapshot. */
+  /** Scan the workspace again. */
   readonly onRefresh: () => void
 }
 
@@ -214,7 +214,7 @@ export function GitHistoryPanel({ repos, loading, error, onRefresh }: GitHistory
     if (svg !== null) svg.style.transform = `translateY(${-top}px)`
   }
 
-  const active = repos.find(entry => entry.repo.root === pickedRepo) ?? repos[0]
+  const active = repos.find(entry => entry.root === pickedRepo) ?? repos[0]
   const snapshot = active?.snapshot
   const commits = useMemo(() => snapshot?.commits ?? [], [snapshot])
   const head = snapshot?.head ?? ''
@@ -368,7 +368,7 @@ export function GitHistoryPanel({ repos, loading, error, onRefresh }: GitHistory
   if (snapshot === undefined) {
     return (
       <div className={css.state}>
-        <span>没有读到这个仓库的历史快照。</span>
+        <span>没有读到这个仓库的历史。</span>
         <button type="button" className={css.retry} onClick={onRefresh}>重新扫描</button>
       </div>
     )
@@ -382,14 +382,14 @@ export function GitHistoryPanel({ repos, loading, error, onRefresh }: GitHistory
         <div className={css.sectionTitle}>仓库 ({repos.length})</div>
         {repos.map(entry => (
           <button
-            key={entry.repo.root === '' ? '.' : entry.repo.root}
+            key={entry.root === '' ? '.' : entry.root}
             type="button"
             className={entry === active ? css.repoRow + ' ' + css.repoRowActive : css.repoRow}
-            title={entry.repo.root === '' ? '工作区根目录' : entry.repo.root}
-            onClick={() => { pickRepo(entry.repo.root) }}
+            title={entry.root === '' ? '工作区根目录' : entry.root}
+            onClick={() => { pickRepo(entry.root) }}
           >
-            <span className={css.repoName}>{entry.repo.name}</span>
-            <span className={css.repoHead}>{entry.snapshot?.head ?? '—'}</span>
+            <span className={css.repoName}>{entry.name}</span>
+            <span className={css.repoHead}>{entry.snapshot.head}</span>
           </button>
         ))}
       </div>

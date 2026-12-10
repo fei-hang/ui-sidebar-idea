@@ -1,33 +1,24 @@
 /**
- * Read the git-history index and snapshots the Host publishes.
+ * Parse the answer the Host sends for one workspace.
  *
- * The Host scans the workspace and writes `<workspace>/.dsh/git-history/index.json`
- * plus one snapshot per repository; this module reads them back through the
- * `workspaceFiles` Remote, which is the only channel the browser has for file
- * content. A missing file is not an error — it means the workspace holds no
- * repository, or the Host has not scanned it yet.
+ * The Host walks the workspace, runs git in every repository it finds, and
+ * replies with the whole history in a single JSON body. Nothing is written to
+ * disk, so there is no file to read back and no cache to go stale: the panel
+ * either has this scan's answer or an error explaining why it does not.
  */
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
-import type {} from '@deepseek-ai/dsh-api-workspace-files/client'
 import type { GitSnapshot } from './GitHistoryPanel.tsx'
 
-/** Where the Host publishes the repository index, relative to the workspace root. */
-export const INDEX_PATH = '.dsh/git-history/index.json'
-
-/** One repository the Host found, as the index lists it. */
+/** One repository the scan found, with the history it read. */
 export interface GitRepository {
   /** Path relative to the workspace root, forward slashes; empty for the root itself. */
   readonly root: string
   /** Directory name, or the workspace directory's own name for the root. */
   readonly name: string
-  /** Current branch, or a short hash when HEAD is detached. */
-  readonly head: string
-  /** Snapshot file, relative to the workspace root. */
-  readonly file: string
+  /** The repository's history, as the panel draws it. */
+  readonly snapshot: GitSnapshot
 }
 
-/** The index the Host published after its scan. */
+/** The answer one scan produced. */
 export interface GitIndex {
   /** Workspace the scan ran in. */
   readonly workspace: string
@@ -37,120 +28,88 @@ export interface GitIndex {
   readonly repos: readonly GitRepository[]
 }
 
-/** The read the loader needs, so it can be exercised against a scripted Remote. */
-export interface SnapshotReader {
-  /**
-   * Read one text file.
-   * @param sessionId - Session whose workspace root resolves a relative path.
-   * @param path - file path, relative to that root.
-   * @param signal - read lifetime.
-   * @returns the page, or the Remote failure that replaced it.
-   */
-  read: (sessionId: SessionId, path: string, signal: AbortSignal) => Promise<RemoteResult<{ text: string }>>
-}
-
 /**
- * Parse one snapshot, ignoring anything that is not shaped like one.
- * @param text - the file's text.
- * @returns the snapshot, or undefined when the file is not a valid snapshot.
+ * Accept one commit, or reject it.
+ *
+ * A commit without an id cannot be placed in the graph — it would be drawn as a
+ * node no edge can reach — so it is dropped rather than half-drawn.
+ * @param value - one entry of the commit list, as parsed from JSON.
+ * @returns the commit, or undefined when it is not shaped like one.
  */
-export function parseSnapshot(text: string): GitSnapshot | undefined {
-  try {
-    const parsed: unknown = JSON.parse(text)
-    if (typeof parsed !== 'object' || parsed === null) return undefined
-    const candidate = parsed as Partial<GitSnapshot>
-    if (typeof candidate.root !== 'string') return undefined
-    if (typeof candidate.head !== 'string') return undefined
-    if (!Array.isArray(candidate.commits)) return undefined
-    return {
-      root: candidate.root,
-      head: candidate.head,
-      takenAt: typeof candidate.takenAt === 'string' ? candidate.takenAt : '',
-      commits: candidate.commits.filter((commit): commit is GitSnapshot['commits'][number] => (
-        typeof commit === 'object' && commit !== null
-        && typeof (commit as { id?: unknown }).id === 'string'
-      )),
-    }
-  } catch {
-    return undefined
+function parseCommit(value: unknown): GitSnapshot['commits'][number] | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const commit = value as Partial<GitSnapshot['commits'][number]>
+  if (typeof commit.id !== 'string') return undefined
+  return {
+    id: commit.id,
+    parents: Array.isArray(commit.parents)
+      ? commit.parents.filter((parent): parent is string => typeof parent === 'string')
+      : [],
+    msg: typeof commit.msg === 'string' ? commit.msg : '',
+    author: typeof commit.author === 'string' ? commit.author : '',
+    date: typeof commit.date === 'string' ? commit.date : '',
+    refs: Array.isArray(commit.refs)
+      ? commit.refs.filter((ref): ref is string => typeof ref === 'string')
+      : [],
   }
 }
 
 /**
- * Parse one index, dropping repositories that carry no usable snapshot path.
- * @param text - the file's text.
- * @returns the index, or undefined when the file is not a valid index.
+ * Accept one repository's snapshot, or reject it.
+ * @param value - the parsed snapshot.
+ * @returns the snapshot, or undefined when it carries no usable history.
+ */
+export function parseSnapshot(value: unknown): GitSnapshot | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const snapshot = value as Partial<GitSnapshot>
+  if (typeof snapshot.root !== 'string') return undefined
+  if (typeof snapshot.head !== 'string') return undefined
+  if (!Array.isArray(snapshot.commits)) return undefined
+  return {
+    root: snapshot.root,
+    head: snapshot.head,
+    takenAt: typeof snapshot.takenAt === 'string' ? snapshot.takenAt : '',
+    commits: snapshot.commits
+      .map(parseCommit)
+      .filter((commit): commit is GitSnapshot['commits'][number] => commit !== undefined),
+  }
+}
+
+/**
+ * Parse the body one scan replied with.
+ *
+ * A repository whose history failed to parse is dropped: the panel lists what
+ * it can actually draw, and one unreadable repository does not blank the rest.
+ * @param text - the response body.
+ * @returns the index, or undefined when the body is not a scan result.
  */
 export function parseIndex(text: string): GitIndex | undefined {
+  let parsed: unknown
   try {
-    const parsed: unknown = JSON.parse(text)
-    if (typeof parsed !== 'object' || parsed === null) return undefined
-    const candidate = parsed as Partial<GitIndex>
-    if (typeof candidate.workspace !== 'string') return undefined
-    if (!Array.isArray(candidate.repos)) return undefined
-    const repos = candidate.repos.filter((repo): repo is GitRepository => (
-      typeof repo === 'object' && repo !== null
-      && typeof (repo as { file?: unknown }).file === 'string'
-      && typeof (repo as { root?: unknown }).root === 'string'
-    )).map(repo => ({
-      root: repo.root,
-      name: typeof repo.name === 'string' && repo.name !== '' ? repo.name : repo.root,
-      head: typeof repo.head === 'string' ? repo.head : '',
-      file: repo.file,
-    }))
-    return {
-      workspace: candidate.workspace,
-      takenAt: typeof candidate.takenAt === 'string' ? candidate.takenAt : '',
-      repos,
-    }
+    parsed = JSON.parse(text)
   } catch {
     return undefined
   }
-}
-
-/**
- * Read the published index for one Session.
- * @param reader - the Remote read to use.
- * @param sessionId - Session whose workspace was scanned.
- * @param signal - read lifetime.
- * @returns the index, undefined when none is published, or an error message.
- */
-export async function loadIndex(
-  reader: SnapshotReader,
-  sessionId: SessionId,
-  signal: AbortSignal,
-): Promise<{ index?: GitIndex; error?: string }> {
-  const result = await reader.read(sessionId, INDEX_PATH, signal)
-  if (!result.ok) {
-    // A missing file is the ordinary "not scanned yet" answer.
-    if (result.error.code === 'workspace-file/not-found') return {}
-    return { error: '无法读取 Git 历史：' + result.error.message }
+  if (typeof parsed !== 'object' || parsed === null) return undefined
+  const candidate = parsed as Partial<GitIndex>
+  if (typeof candidate.workspace !== 'string') return undefined
+  if (!Array.isArray(candidate.repos)) return undefined
+  const repos: GitRepository[] = []
+  for (const entry of candidate.repos) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const repo = entry as Partial<GitRepository>
+    if (typeof repo.root !== 'string') continue
+    const snapshot = parseSnapshot(repo.snapshot)
+    if (snapshot === undefined) continue
+    repos.push({
+      root: repo.root,
+      name: typeof repo.name === 'string' && repo.name !== '' ? repo.name : repo.root,
+      snapshot,
+    })
   }
-  const index = parseIndex(result.value.text)
-  if (index === undefined) return { error: 'Git 历史索引格式无法识别。' }
-  return { index }
-}
-
-/**
- * Read one repository's published snapshot.
- * @param reader - the Remote read to use.
- * @param sessionId - Session whose workspace holds the snapshot.
- * @param file - snapshot path, relative to the workspace root.
- * @param signal - read lifetime.
- * @returns the snapshot, undefined when it is not published, or an error message.
- */
-export async function loadSnapshot(
-  reader: SnapshotReader,
-  sessionId: SessionId,
-  file: string,
-  signal: AbortSignal,
-): Promise<{ snapshot?: GitSnapshot; error?: string }> {
-  const result = await reader.read(sessionId, file, signal)
-  if (!result.ok) {
-    if (result.error.code === 'workspace-file/not-found') return {}
-    return { error: '无法读取 Git 历史：' + result.error.message }
+  return {
+    workspace: candidate.workspace,
+    takenAt: typeof candidate.takenAt === 'string' ? candidate.takenAt : '',
+    repos,
   }
-  const snapshot = parseSnapshot(result.value.text)
-  if (snapshot === undefined) return { error: 'Git 历史快照格式无法识别。' }
-  return { snapshot }
 }

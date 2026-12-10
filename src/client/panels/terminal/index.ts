@@ -42,6 +42,7 @@ import { TerminalButton } from '../../buttons/tail/terminal/TerminalButton.tsx'
 import { shellNameOf } from './terminal-shell.ts'
 import { TerminalBody } from './TerminalBody.tsx'
 import { GitHistoryBody } from '../githistory/GitHistoryBody.tsx'
+import { parseIndex, type GitIndex } from '../githistory/snapshot.ts'
 import { TerminalPanel } from './TerminalPanel.tsx'
 import { TerminalSettingsSection } from './TerminalSettingsSection.tsx'
 import { createTerminalPanel, type TerminalPanel as TerminalPanelStore } from './terminal-state.ts'
@@ -521,28 +522,23 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
       locale: NS,
       inject: (sessionId) => ({
         sessionId,
-        reader: {
-          read: async (id, path, signal) => {
-            const result = await ctx.remote.workspaceFiles.read(id, path, {}, signal)
-            return result.ok ? { ok: true, value: { text: result.value.text } } : result
-          },
-        },
-        refresh: async (id: SessionId) => {
+        scan: async (id: SessionId, force: boolean): Promise<GitIndex> => {
           const root = ctx.sessions.list.getSnapshot().byId[id]?.cwd
-          if (root === undefined) return
+          if (root === undefined) throw new Error('没有找到这个会话的工作区。')
           // The scan runs on the Host, and a Cordis event raised in this fiber
           // never reaches it: the browser and Host halves are separate fibers.
-          // The Host half registers this route for exactly this request.
-          try {
-            await fetch(`${SCAN_PATH}?root=${encodeURIComponent(root)}`, {
-              method: 'POST',
-              credentials: 'same-origin',
-              cache: 'no-store',
-            })
-          } catch {
-            // The body falls back to polling the published index, which is the
-            // same answer a failed request would have given it.
-          }
+          // The Host half registers this route for exactly this request, and its
+          // reply carries the whole history, so nothing is read back afterwards.
+          const query = `root=${encodeURIComponent(root)}${force ? '&force=1' : ''}`
+          const response = await fetch(`${SCAN_PATH}?${query}`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+          })
+          if (!response.ok) throw new Error(`扫描失败：Host 返回了 ${response.status}。`)
+          const index = parseIndex(await response.text())
+          if (index === undefined) throw new Error('扫描结果格式无法识别。')
+          return index
         },
       }),
     }, GitHistoryBody)),

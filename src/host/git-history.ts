@@ -3,10 +3,13 @@
  * collect their real history.
  *
  * The browser cannot read a git repository by itself — objects are zlib-packed
- * and `.git` is off limits — so the Host runs git and publishes JSON snapshots
- * into the workspace. The Client reads them back through the existing
- * `workspaceFiles` Remote, which is why this plugin needs no Remote namespace of
- * its own.
+ * and `.git` is off limits — so the Host runs git and answers the Client with
+ * the history itself, in one JSON response.
+ *
+ * Nothing is written to disk. The result is kept in memory, keyed by workspace,
+ * so reopening the panel is instant while the answer is still fresh, and a
+ * workspace that is itself a repository never grows a stray `.dsh/` directory
+ * that someone has to remember to ignore.
  *
  * The scan is triggered over HTTP, not over a Cordis event. An event is emitted
  * on the fiber that raises it, and this plugin's browser and Host halves are two
@@ -60,19 +63,17 @@ export interface GitSnapshot {
   readonly takenAt: string
 }
 
-/** One repository the scan found, as the index lists it. */
+/** One repository the scan found, with the history it read. */
 export interface GitRepository {
   /** Path relative to the workspace root, forward slashes; empty for the root itself. */
   readonly root: string
   /** Directory name, or the workspace directory's own name for the root. */
   readonly name: string
-  /** Current branch, or a short hash when HEAD is detached. */
-  readonly head: string
-  /** Snapshot file, relative to the workspace root. */
-  readonly file: string
+  /** The repository's history, as the panel draws it. */
+  readonly snapshot: GitSnapshot
 }
 
-/** The index the Client reads before any snapshot. */
+/** The answer the Client gets for one workspace. */
 export interface GitIndex {
   /** Workspace the scan ran in. */
   readonly workspace: string
@@ -81,12 +82,6 @@ export interface GitIndex {
   /** Repositories found, ordered by their path inside the workspace. */
   readonly repos: readonly GitRepository[]
 }
-
-/** Where the index is published, relative to the workspace root. */
-export const INDEX_FILE = '.dsh/git-history/index.json'
-
-/** Directory holding one snapshot per repository, relative to the workspace root. */
-const SNAPSHOT_DIR = '.dsh/git-history'
 
 /** The route the Client asks for a scan on. */
 export const SCAN_PATH = '/_sidebar-idea/git-history/scan'
@@ -138,8 +133,6 @@ interface DirentLike {
 
 /** The slice of `node:fs/promises` this module uses. */
 interface FsPromisesModule {
-  mkdir: (path: string, options: { recursive: boolean }) => Promise<string | undefined>
-  writeFile: (path: string, data: string, encoding: 'utf8') => Promise<void>
   readdir: (path: string, options: { withFileTypes: true }) => Promise<DirentLike[]>
 }
 
@@ -270,40 +263,30 @@ async function findRepositories(workspace: string): Promise<{ root: string; name
   return found
 }
 
-/**
- * Turn a repository's workspace-relative path into a file name.
- *
- * Two repositories can share a directory name, and a path can hold characters
- * a file name cannot, so the readable part is sanitised and a short hash of the
- * whole path keeps the names apart.
- * @param root - path relative to the workspace root; empty for the root itself.
- * @returns a stable file name stem.
- */
-function slugOf(root: string): string {
-  const text = root === '' ? 'workspace' : root
-  let hash = 0x811c9dc5
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index)
-    hash = Math.imul(hash, 0x01000193) >>> 0
-  }
-  const readable = text.replace(/[^A-Za-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 40)
-  return `${readable === '' ? 'repo' : readable}-${hash.toString(16).padStart(8, '0')}`
-}
+/** How long a scan answers the next request before the tree is walked again, in milliseconds. */
+const CACHE_TTL = 5000
+
+/** How many workspaces keep a cached answer before the oldest one is dropped. */
+const CACHE_LIMIT = 8
 
 /**
- * Scan a workspace and publish an index plus one snapshot per repository.
- *
- * The index is written even when nothing was found, so the Client can tell
- * "scanned, this workspace holds no repository" apart from "never scanned".
- * @param workspace - workspace root to scan.
- * @returns the published index.
+ * The last answer per workspace. The panel is opened and closed far more often
+ * than the history changes, and a walk plus a `git log` per repository costs a
+ * couple of hundred milliseconds, so a short-lived copy is worth keeping.
  */
-export async function scanWorkspace(workspace: string): Promise<GitIndex> {
-  const { mkdir, writeFile } = await import('node:fs/promises') as unknown as FsPromisesModule
+const cache = new Map<string, GitIndex>()
+
+/** Scans in flight, so two panels opening at once share one walk of the tree. */
+const running = new Map<string, Promise<GitIndex>>()
+
+/**
+ * Walk a workspace and read every repository it holds.
+ * @param workspace - workspace root to scan.
+ * @returns the repositories, ordered by their path inside the workspace.
+ */
+async function runScan(workspace: string): Promise<GitIndex> {
   const { join } = await import('node:path') as unknown as PathModule
   const found = await findRepositories(workspace)
-  // The directory has to exist before any worker writes into it.
-  await mkdir(join(workspace, ...SNAPSHOT_DIR.split('/')), { recursive: true })
   const pending = [...found]
   const repos: GitRepository[] = []
   const work = async (): Promise<void> => {
@@ -313,16 +296,46 @@ export async function scanWorkspace(workspace: string): Promise<GitIndex> {
       const dir = item.root === '' ? workspace : join(workspace, ...item.root.split('/'))
       const snapshot = await collectHistory(dir)
       if (snapshot === undefined) continue
-      const file = `${SNAPSHOT_DIR}/${slugOf(item.root)}.json`
-      await writeFile(join(workspace, ...file.split('/')), JSON.stringify(snapshot), 'utf8')
-      repos.push({ root: item.root, name: item.name, head: snapshot.head, file })
+      repos.push({ root: item.root, name: item.name, snapshot })
     }
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, found.length)) }, work))
   repos.sort((left, right) => left.root.localeCompare(right.root))
-  const index: GitIndex = { workspace, takenAt: new Date().toISOString(), repos }
-  await writeFile(join(workspace, ...INDEX_FILE.split('/')), JSON.stringify(index), 'utf8')
-  return index
+  return { workspace, takenAt: new Date().toISOString(), repos }
+}
+
+/**
+ * Scan a workspace and return what it holds, without touching the disk.
+ *
+ * An empty answer is a real answer: the Client can tell "scanned, this
+ * workspace holds no repository" apart from "never scanned" by the fact that it
+ * got a reply at all.
+ * @param workspace - workspace root to scan.
+ * @param force - scan again even when a fresh answer is cached.
+ * @returns the repositories found, with their history.
+ */
+export async function scanWorkspace(workspace: string, force = false): Promise<GitIndex> {
+  if (!force) {
+    const cached = cache.get(workspace)
+    if (cached !== undefined && Date.now() - Date.parse(cached.takenAt) < CACHE_TTL) return cached
+  }
+  const inflight = running.get(workspace)
+  if (inflight !== undefined) return inflight
+  const task = runScan(workspace)
+  running.set(workspace, task)
+  try {
+    const index = await task
+    cache.delete(workspace)
+    cache.set(workspace, index)
+    while (cache.size > CACHE_LIMIT) {
+      const oldest = cache.keys().next()
+      if (oldest.done === true) break
+      cache.delete(oldest.value)
+    }
+    return index
+  } finally {
+    running.delete(workspace)
+  }
 }
 
 /** The slice of the request this route reads. */
@@ -347,18 +360,27 @@ interface WebServerLike {
   }) => () => void
 }
 
+/** What one request asks the Host to do. */
+interface ScanJob {
+  /** Workspace to scan, as an absolute path. */
+  readonly root: string
+  /** Whether to scan again even when a fresh answer is cached. */
+  readonly force: boolean
+}
+
 /**
- * Read the workspace to scan from a request URL.
+ * Read the scan a request asks for.
  * @param url - request URL, possibly with a query string.
- * @returns the decoded path, or undefined when the request names none.
+ * @returns the job, or undefined when the request names no workspace.
  */
-function workspaceOf(url: string | undefined): string | undefined {
+function scanJobOf(url: string | undefined): ScanJob | undefined {
   if (url === undefined) return undefined
   const query = url.indexOf('?')
   if (query === -1) return undefined
   const params = new URLSearchParams(url.slice(query + 1))
   const root = params.get('root')
-  return root === null || root === '' ? undefined : root
+  if (root === null || root === '') return undefined
+  return { root, force: params.get('force') === '1' }
 }
 
 /**
@@ -401,13 +423,13 @@ export function apply(ctx: Context): void {
         }
         if (connection !== undefined && typeof connection.authorizeIndex === 'function'
           && !connection.authorizeIndex(req, res, web.protocol === 'https:')) return
-        const root = workspaceOf(req.url)
-        if (root === undefined) {
+        const job = scanJobOf(req.url)
+        if (job === undefined) {
           res.writeHead(400, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
           res.end(JSON.stringify({ error: 'root is required' }))
           return
         }
-        void scanWorkspace(root).then((index) => {
+        void scanWorkspace(job.root, job.force).then((index) => {
           res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
           res.end(JSON.stringify(index))
         }).catch((error: unknown) => {
