@@ -6,7 +6,7 @@
  * disk, so there is no file to read back and no cache to go stale: the panel
  * either has this scan's answer or an error explaining why it does not.
  */
-import type { GitSnapshot } from './GitHistoryPanel.tsx'
+import type { GitBranch, GitSnapshot } from './GitHistoryPanel.tsx'
 
 /** One repository the scan found, with the history it read. */
 export interface GitRepository {
@@ -26,6 +26,16 @@ export interface GitIndex {
   readonly takenAt: string
   /** Repositories found, ordered by their path inside the workspace. */
   readonly repos: readonly GitRepository[]
+}
+
+/**
+ * Read one non-negative count, rejecting anything else.
+ * @param value - the parsed value.
+ * @returns the count, or zero when it is not a usable number.
+ */
+function countOf(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0
+  return Math.floor(value)
 }
 
 /**
@@ -55,6 +65,27 @@ function parseCommit(value: unknown): GitSnapshot['commits'][number] | undefined
 }
 
 /**
+ * Accept one branch, or reject it.
+ *
+ * A branch with no name cannot be listed, checked out, or matched against the
+ * current one, so it is dropped instead of appearing as a blank row.
+ * @param value - one entry of the branch list, as parsed from JSON.
+ * @returns the branch, or undefined when it is not shaped like one.
+ */
+export function parseBranch(value: unknown): GitBranch | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const branch = value as Partial<GitBranch>
+  if (typeof branch.name !== 'string' || branch.name === '') return undefined
+  return {
+    name: branch.name,
+    remote: branch.remote === true,
+    current: branch.current === true,
+    ahead: countOf(branch.ahead),
+    behind: countOf(branch.behind),
+  }
+}
+
+/**
  * Accept one repository's snapshot, or reject it.
  * @param value - the parsed snapshot.
  * @returns the snapshot, or undefined when it carries no usable history.
@@ -65,9 +96,18 @@ export function parseSnapshot(value: unknown): GitSnapshot | undefined {
   if (typeof snapshot.root !== 'string') return undefined
   if (typeof snapshot.head !== 'string') return undefined
   if (!Array.isArray(snapshot.commits)) return undefined
+  const head = snapshot.head
   return {
     root: snapshot.root,
-    head: snapshot.head,
+    head,
+    // A snapshot taken before the Host reported a revision still draws: the
+    // panel falls back to the checked-out branch rather than showing nothing.
+    rev: typeof snapshot.rev === 'string' && snapshot.rev !== '' ? snapshot.rev : head,
+    branches: Array.isArray(snapshot.branches)
+      ? snapshot.branches
+        .map(parseBranch)
+        .filter((branch): branch is GitBranch => branch !== undefined)
+      : [],
     takenAt: typeof snapshot.takenAt === 'string' ? snapshot.takenAt : '',
     commits: snapshot.commits
       .map(parseCommit)

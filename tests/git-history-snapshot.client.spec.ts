@@ -4,7 +4,7 @@
  * history.
  */
 import { describe, expect, it } from 'vitest'
-import { parseIndex, parseSnapshot } from '../src/client/panels/githistory/snapshot.ts'
+import { parseBranch, parseIndex, parseSnapshot } from '../src/client/panels/githistory/snapshot.ts'
 
 const commit = {
   id: 'a'.repeat(40),
@@ -69,3 +69,40 @@ describe('the scan reply parser', () => {
     })
   })
 })
+
+describe('the branch list in a snapshot', () => {
+  const branches = [
+    { name: 'main', remote: false, current: true, ahead: 2, behind: 0 },
+    { name: 'origin/main', remote: true, current: false, ahead: 0, behind: 3 },
+    { name: 'origin/HEAD', remote: true, current: false },
+  ]
+
+  it('keeps every branch and fills in the counters a reply leaves out', () => {
+    const parsed = parseSnapshot({ ...snapshot, rev: 'main', branches })
+
+    expect(parsed?.branches).toHaveLength(3)
+    expect(parsed?.branches[0]).toEqual({ name: 'main', remote: false, current: true, ahead: 2, behind: 0 })
+    expect(parsed?.branches[2]).toEqual({ name: 'origin/HEAD', remote: true, current: false, ahead: 0, behind: 0 })
+  })
+
+  it('drops a branch with no name rather than drawing a blank row', () => {
+    const parsed = parseSnapshot({ ...snapshot, branches: [...branches, { remote: true }] })
+
+    expect(parsed?.branches).toHaveLength(3)
+  })
+
+  it('falls back to the checked-out branch when the reply names no revision', () => {
+    expect(parseSnapshot(snapshot)?.rev).toBe('main')
+  })
+
+  it('reads a reply that carries no branch list at all', () => {
+    expect(parseSnapshot(snapshot)?.branches).toEqual([])
+  })
+
+  it('rejects a branch that is not shaped like one', () => {
+    expect(parseBranch({ name: '' })).toBeUndefined()
+    expect(parseBranch(null)).toBeUndefined()
+    expect(parseBranch({ name: 'x', ahead: -1 })?.ahead).toBe(0)
+  })
+})
+

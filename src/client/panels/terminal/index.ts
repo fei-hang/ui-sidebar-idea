@@ -42,7 +42,8 @@ import { TerminalButton } from '../../buttons/tail/terminal/TerminalButton.tsx'
 import { shellNameOf } from './terminal-shell.ts'
 import { TerminalBody } from './TerminalBody.tsx'
 import { GitHistoryBody } from '../githistory/GitHistoryBody.tsx'
-import { parseIndex, type GitIndex } from '../githistory/snapshot.ts'
+import type { GitAction, GitActionResult, GitSnapshot } from '../githistory/GitHistoryPanel.tsx'
+import { parseIndex, parseSnapshot, type GitIndex } from '../githistory/snapshot.ts'
 import { TerminalPanel } from './TerminalPanel.tsx'
 import { TerminalSettingsSection } from './TerminalSettingsSection.tsx'
 import { createTerminalPanel, type TerminalPanel as TerminalPanelStore } from './terminal-state.ts'
@@ -72,6 +73,15 @@ const OPEN_COMMAND = 'sidebarTerminalIdea.terminal' as ShortcutCommandId
  * plugin registers it; the graph body asks for a scan through it.
  */
 const SCAN_PATH = '/_sidebar-idea/git-history/scan'
+
+/**
+ * The Host route that reads one branch's history. Clicking a branch draws it
+ * without checking it out, so this is a read like the scan and not an action.
+ */
+const BRANCH_PATH = '/_sidebar-idea/git-history/branch'
+
+/** The Host route that runs a branch operation: checkout, update, or create. */
+const ACTION_PATH = '/_sidebar-idea/git-history/action'
 
 /** Copy for the terminal button, the panel, and the emulator's states. */
 export const NS = 'sidebarTerminalIdea'
@@ -516,6 +526,17 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
   // The graph reads the workspace of the Session the panel is showing, so it
   // takes the same child seat the terminal does: `shell.bottom` has no Session
   // of its own.
+  /**
+   * The workspace of one Session.
+   * @param id - the Session to look up.
+   * @returns its working directory.
+   */
+  const workspaceOf = (id: SessionId): string => {
+    const root = ctx.sessions.list.getSnapshot().byId[id]?.cwd
+    if (root === undefined) throw new Error('没有找到这个会话的工作区。')
+    return root
+  }
+
   ctx.effect(
     () => ctx.slots.inject('sidebar.gitHistory.panel', () => ctx.slots.register({
       name: 'sidebar.gitHistory.panel',
@@ -523,8 +544,7 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
       inject: (sessionId) => ({
         sessionId,
         scan: async (id: SessionId, force: boolean): Promise<GitIndex> => {
-          const root = ctx.sessions.list.getSnapshot().byId[id]?.cwd
-          if (root === undefined) throw new Error('没有找到这个会话的工作区。')
+          const root = workspaceOf(id)
           // The scan runs on the Host, and a Cordis event raised in this fiber
           // never reaches it: the browser and Host halves are separate fibers.
           // The Host half registers this route for exactly this request, and its
@@ -539,6 +559,48 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
           const index = parseIndex(await response.text())
           if (index === undefined) throw new Error('扫描结果格式无法识别。')
           return index
+        },
+        // Drawing another branch is a read: it changes nothing in the working
+        // tree, so it takes the same GET-style query the scan does.
+        loadBranch: async (id: SessionId, repo: string, rev: string): Promise<GitSnapshot> => {
+          const root = workspaceOf(id)
+          const query = `root=${encodeURIComponent(root)}&repo=${encodeURIComponent(repo)}`
+            + `&rev=${encodeURIComponent(rev)}`
+          const response = await fetch(`${BRANCH_PATH}?${query}`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+          })
+          if (!response.ok) throw new Error(`读取分支失败：Host 返回了 ${response.status}。`)
+          const snapshot = parseSnapshot(await response.text())
+          if (snapshot === undefined) throw new Error('分支历史格式无法识别。')
+          return snapshot
+        },
+        // The one route that changes the repository, so it carries a body and
+        // its answer says what happened rather than only what the history is.
+        runAction: async (
+          id: SessionId, repo: string, action: GitAction, branch: string,
+        ): Promise<GitActionResult> => {
+          const root = workspaceOf(id)
+          const response = await fetch(ACTION_PATH, {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ root, repo, action, branch }),
+          })
+          const text = await response.text()
+          let parsed: unknown
+          try {
+            parsed = JSON.parse(text)
+          } catch {
+            throw new Error(`分支操作失败：Host 返回了 ${response.status}。`)
+          }
+          const result = parsed as Partial<GitActionResult>
+          if (typeof result.ok !== 'boolean') {
+            throw new Error(`分支操作失败：Host 返回了 ${response.status}。`)
+          }
+          return { ok: result.ok, message: typeof result.message === 'string' ? result.message : '' }
         },
       }),
     }, GitHistoryBody)),

@@ -5,13 +5,18 @@
  * takes a moment to answer. That is the whole wait: the reply already carries
  * the history, so there is no second read to poll for and no cache on disk to
  * go stale between one panel opening and the next.
+ *
+ * The two branch routes are separate from the scan on purpose. Drawing another
+ * branch is a read of one repository, and checking one out is the only thing
+ * here that changes the working tree, so they are handed to the panel rather
+ * than merged into the scan.
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { GitHistoryPanel } from './GitHistoryPanel.tsx'
+import { GitHistoryPanel, type GitAction, type GitActionResult, type GitSnapshot } from './GitHistoryPanel.tsx'
 import type { GitIndex, GitRepository } from './snapshot.ts'
 
-/** What the body is given by the module that owns the Host route. */
+/** What the body is given by the module that owns the Host routes. */
 export interface GitHistoryBodyProps {
   /** Session whose workspace is drawn, or undefined while none is open. */
   readonly sessionId: SessionId | undefined
@@ -22,15 +27,34 @@ export interface GitHistoryBodyProps {
    * @returns the repositories found, with their history.
    */
   readonly scan: (sessionId: SessionId, force: boolean) => Promise<GitIndex>
+  /**
+   * Read one branch's history without checking it out.
+   * @param sessionId - the Session whose workspace holds the repository.
+   * @param repo - repository path relative to the workspace.
+   * @param rev - branch to read.
+   * @returns that branch's snapshot.
+   */
+  readonly loadBranch: (sessionId: SessionId, repo: string, rev: string) => Promise<GitSnapshot>
+  /**
+   * Run one branch operation in a repository.
+   * @param sessionId - the Session whose workspace holds the repository.
+   * @param repo - repository path relative to the workspace.
+   * @param action - the operation to run.
+   * @param branch - branch to act on, or the new branch's name.
+   * @returns whether it worked, with the line to show.
+   */
+  readonly runAction: (
+    sessionId: SessionId, repo: string, action: GitAction, branch: string,
+  ) => Promise<GitActionResult>
 }
 
 /**
  * Draw the git-history body.
- * @param props - the Session and the Host scan to call.
+ * @param props - the Session and the Host routes to call.
  * @returns the panel, or the state that replaces it.
  */
-export function GitHistoryBody({ sessionId, scan }: GitHistoryBodyProps): ReactNode {
-  const [repos, setRepos] = useState<readonly GitRepository[]>([])
+export function GitHistoryBody({ sessionId, scan, loadBranch, runAction }: GitHistoryBodyProps): ReactNode {
+  const [index, setIndex] = useState<GitIndex | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [attempt, setAttempt] = useState(0)
@@ -40,7 +64,7 @@ export function GitHistoryBody({ sessionId, scan }: GitHistoryBodyProps): ReactN
   useEffect(() => {
     if (sessionId === undefined) {
       setLoading(false)
-      setRepos([])
+      setIndex(undefined)
       setError(undefined)
       return undefined
     }
@@ -52,19 +76,29 @@ export function GitHistoryBody({ sessionId, scan }: GitHistoryBodyProps): ReactN
     void (async () => {
       // A retry asks the Host to walk the tree again; opening the panel is
       // happy with the answer it cached a moment ago.
-      const index = await scan(sessionId, attempt > 0)
+      const next = await scan(sessionId, attempt > 0)
       if (abort.signal.aborted) return
-      setRepos(index.repos)
+      setIndex(next)
       setLoading(false)
     })().catch((reason: unknown) => {
       if (abort.signal.aborted) return
       setError(reason instanceof Error ? reason.message : String(reason))
-      setRepos([])
+      setIndex(undefined)
       setLoading(false)
     })
 
     return () => { abort.abort() }
   }, [sessionId, scan, attempt])
 
-  return <GitHistoryPanel repos={repos} loading={loading} error={error} onRefresh={reload} />
+  const repos: readonly GitRepository[] = index?.repos ?? []
+  return (
+    <GitHistoryPanel
+      repos={repos}
+      loading={loading}
+      error={error}
+      onRefresh={reload}
+      loadBranch={(repo, rev) => loadBranch(sessionId as SessionId, repo, rev)}
+      runAction={(repo, action, branch) => runAction(sessionId as SessionId, repo, action, branch)}
+    />
+  )
 }
