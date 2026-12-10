@@ -1,4 +1,7 @@
-/* Loading, empty and failed states share one centred message. */
+/* Every surface here is painted from the theme's own tokens, so the panel reads
+   as part of the sidebar in a light theme and in a dark one alike. The two levels
+   are the pair the design system uses elsewhere: the panel itself is the base
+   surface, and the columns beside the commit list sit one layer up. */
 .state {
   display: flex;
   flex: 1 1 auto;
@@ -6,25 +9,25 @@
   justify-content: center;
   gap: 12px;
   height: 100%;
-  background: #0d1117;
-  color: #8b949e;
+  background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
 }
 
 .retry {
   padding: 4px 10px;
-  border: 1px solid #30363d;
-  border-radius: 6px;
-  background: #161b22;
-  color: #c9d1d9;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
 }
 
 .retry:hover {
-  border-color: #8b949e;
-  background: #21262d;
+  border-color: var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-3);
 }
 
 .root {
@@ -33,8 +36,8 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
-  background: #0d1117;
-  color: #c9d1d9;
+  background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-primary);
   font-size: 12px;
 }
 
@@ -61,12 +64,9 @@
   touch-action: none;
 }
 
-.splitter:hover {
-  background: rgba(88, 166, 255, .35);
-}
-
+.splitter:hover,
 .root[data-resizing] .splitter {
-  background: rgba(88, 166, 255, .25);
+  background: var(--dsw-alias-brand-primary);
 }
 
 /* The repository column lists every repository the scan found; the branch
@@ -77,8 +77,8 @@
   flex-direction: column;
   width: 160px;
   overflow-y: auto;
-  border-right: 1px solid #21262d;
-  background: #0b0f14;
+  border-right: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .repoRow {
@@ -87,9 +87,9 @@
   gap: 2px;
   padding: 6px 10px;
   border: 0;
-  border-bottom: 1px solid #161b22;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
   background: transparent;
-  color: #c9d1d9;
+  color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 11px;
   text-align: left;
@@ -97,11 +97,11 @@
 }
 
 .repoRow:hover {
-  background: rgba(88, 166, 255, .12);
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .repoRowActive {
-  background: rgba(88, 166, 255, .20);
+  background: var(--dsw-alias-interactive-bg-active);
 }
 
 .repoName {
@@ -113,7 +113,7 @@
 
 .repoHead {
   overflow: hidden;
-  color: #6e7681;
+  color: var(--dsw-alias-label-tertiary);
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -125,8 +125,8 @@
   flex-direction: column;
   width: 150px;
   overflow-y: auto;
-  border-right: 1px solid #21262d;
-  background: #0b0f14;
+  border-right: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .sectionTitle {
@@ -134,9 +134,9 @@
   top: 0;
   z-index: 2;
   padding: 7px 10px 5px;
-  border-bottom: 1px solid #21262d;
-  background: #0b0f14;
-  color: #6e7681;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-tertiary);
   font-size: 10px;
   letter-spacing: .5px;
 }
@@ -148,7 +148,7 @@
   padding: 5px 10px;
   border: 0;
   background: transparent;
-  color: #c9d1d9;
+  color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 11px;
   text-align: left;
@@ -156,7 +156,7 @@
 }
 
 .branchRow:hover {
-  background: rgba(88, 166, 255, .12);
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .dot {
@@ -174,7 +174,7 @@
 
 .current {
   margin-left: auto;
-  color: #3fb950;
+  color: var(--dsw-alias-state-success-primary);
   font-size: 10px;
 }
 
@@ -197,7 +197,7 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow-y: auto;
-  background: #0b0f14;
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 /* The border and padding are inside the 38px: the graph is positioned with the
@@ -212,7 +212,7 @@
   height: 38px;
   padding: 5px 14px;
   border: 0;
-  border-bottom: 1px solid #21262d;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -221,24 +221,24 @@
 }
 
 .rowHover {
-  background: rgba(230, 237, 243, .12);
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .rowSelected {
-  background: rgba(88, 166, 255, .20);
+  background: var(--dsw-alias-interactive-bg-active);
 }
 
 .message {
   flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
-  color: #e6edf3;
+  color: var(--dsw-alias-label-primary);
   font-size: 12px;
 }
 
 .hash {
   margin-right: 8px;
-  color: #79b8ff;
+  color: var(--dsw-alias-brand-primary);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 11px;
 }
@@ -246,7 +246,7 @@
 .author {
   flex: 0 0 90px;
   overflow: hidden;
-  color: #c9d1d9;
+  color: var(--dsw-alias-label-primary);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -254,7 +254,7 @@
 
 .date {
   flex: 0 0 132px;
-  color: #6e7681;
+  color: var(--dsw-alias-label-tertiary);
   font-size: 10px;
   text-align: right;
   white-space: nowrap;
@@ -265,23 +265,23 @@
   width: 300px;
   padding: 14px;
   overflow-y: auto;
-  border-left: 1px solid #21262d;
-  background: #0b0f14;
+  border-left: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .placeholder {
   margin: 0;
-  color: #6e7681;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .detailTitle {
   margin: 0 0 10px;
-  color: #e6edf3;
+  color: var(--dsw-alias-label-primary);
   font-size: 13px;
 }
 
 .detailHash {
-  color: #79b8ff;
+  color: var(--dsw-alias-brand-primary);
   font-family: ui-monospace, Consolas, monospace;
   font-size: 11px;
   word-break: break-all;
@@ -289,15 +289,15 @@
 
 .detailMeta {
   margin: 8px 0;
-  color: #8b949e;
+  color: var(--dsw-alias-label-secondary);
   font-size: 11px;
 }
 
 .detailSection {
   margin-top: 16px;
   padding-top: 10px;
-  border-top: 1px solid #21262d;
-  color: #6e7681;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-tertiary);
   font-size: 10px;
   letter-spacing: .5px;
 }
@@ -307,7 +307,7 @@
   align-items: center;
   gap: 8px;
   padding: 4px 0;
-  color: #c9d1d9;
+  color: var(--dsw-alias-label-primary);
   font-size: 11px;
 }
 
@@ -318,9 +318,9 @@
   text-align: center;
 }
 
-.statusA { color: #3fb950; }
-.statusM { color: #d29922; }
-.statusD { color: #f85149; }
+.statusA { color: var(--dsw-alias-state-success-primary); }
+.statusM { color: var(--dsw-alias-state-warn-primary); }
+.statusD { color: var(--dsw-alias-state-error-primary); }
 
 .fileName {
   word-break: break-all;
@@ -328,7 +328,7 @@
 
 .fileCount {
   margin-left: auto;
-  color: #6e7681;
+  color: var(--dsw-alias-label-tertiary);
   font-size: 10px;
   white-space: nowrap;
 }

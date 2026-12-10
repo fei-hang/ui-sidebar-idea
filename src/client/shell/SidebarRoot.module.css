@@ -1,9 +1,11 @@
-/* The column body and the terminal panel share one black: the rail is the only
-   surface that keeps the sidebar tint, so the strip and the body it opens read as
-   two materials rather than one gradient. Declared on the page because the bottom
-   panel lives outside this column and has to reach the same value. */
+/* The column body and the terminal panel share one surface: the rail is the only
+   strip that keeps the sidebar tint, so the body it opens reads as a separate
+   material rather than one gradient. The fill is the theme's own base surface, so
+   the panels follow a light theme and a dark one without a second palette.
+   Declared on the page because the bottom panel lives outside this column and has
+   to reach the same value. */
 :global(html) {
-  --dsh-idea-body-fill: #000;
+  --dsh-idea-body-fill: var(--dsw-alias-bg-base, #000);
   /* The rail's own paint. There is no rail token in the theme — the strip used to
      fall through to the layout column's sidebar fill, and the bottom panel (which
      is outside that column) fell through to the page instead, so the strip changed

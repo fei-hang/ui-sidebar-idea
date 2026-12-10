@@ -440,7 +440,15 @@ export function GitHistoryPanel({ repos, loading, error, onRefresh }: GitHistory
               cy={yOf(commit.id)}
               r={R}
               fill={branchColor(commit)}
-              stroke={selected === commit.id ? '#58a6ff' : hovered === commit.id ? '#e6edf3' : '#0d1117'}
+              // The ring is drawn from the theme too: an accent for the selected
+              // commit, the primary label for the hovered one, and the panel's own
+              // surface for the rest, so a node never shows a dark halo on a light
+              // theme.
+              stroke={selected === commit.id
+                ? 'var(--dsw-alias-brand-primary)'
+                : hovered === commit.id
+                  ? 'var(--dsw-alias-label-primary)'
+                  : 'var(--dsh-idea-body-fill, var(--dsw-alias-bg-base))'}
               strokeWidth={selected === commit.id || hovered === commit.id ? 3 : 2}
             />
           ))}
