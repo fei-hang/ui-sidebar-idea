@@ -43,7 +43,7 @@ import { shellNameOf } from './terminal-shell.ts'
 import { TerminalBody } from './TerminalBody.tsx'
 import { GitHistoryBody } from '../githistory/GitHistoryBody.tsx'
 import type { GitAction, GitActionResult, GitSnapshot } from '../githistory/GitHistoryPanel.tsx'
-import { parseIndex, parseSnapshot, type GitIndex } from '../githistory/snapshot.ts'
+import { parseIndex, parseSnapshotText, type GitIndex } from '../githistory/snapshot.ts'
 import { TerminalPanel } from './TerminalPanel.tsx'
 import { TerminalSettingsSection } from './TerminalSettingsSection.tsx'
 import { createTerminalPanel, type TerminalPanel as TerminalPanelStore } from './terminal-state.ts'
@@ -572,7 +572,7 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
             cache: 'no-store',
           })
           if (!response.ok) throw new Error(`读取分支失败：Host 返回了 ${response.status}。`)
-          const snapshot = parseSnapshot(await response.text())
+          const snapshot = parseSnapshotText(await response.text())
           if (snapshot === undefined) throw new Error('分支历史格式无法识别。')
           return snapshot
         },

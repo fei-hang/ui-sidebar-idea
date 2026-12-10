@@ -116,6 +116,27 @@ export function parseSnapshot(value: unknown): GitSnapshot | undefined {
 }
 
 /**
+ * Parse one branch's history out of the body the Host replied with.
+ *
+ * The branch route answers with the snapshot itself, so the body has to be
+ * decoded before it can be checked. `parseSnapshot` takes an already-decoded
+ * value; handing it the response text compares a string against the shape and
+ * rejects every reply, which is why this wrapper exists rather than a direct
+ * call.
+ * @param text - the response body.
+ * @returns the snapshot, or undefined when the body is not one.
+ */
+export function parseSnapshotText(text: string): GitSnapshot | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  return parseSnapshot(parsed)
+}
+
+/**
  * Parse the body one scan replied with.
  *
  * A repository whose history failed to parse is dropped: the panel lists what
