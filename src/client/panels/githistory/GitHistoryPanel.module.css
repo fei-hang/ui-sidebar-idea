@@ -1,7 +1,8 @@
-/* Every surface here is painted from the theme's own tokens, so the panel reads
-   as part of the sidebar in a light theme and in a dark one alike. The two levels
-   are the pair the design system uses elsewhere: the panel itself is the base
-   surface, and the columns beside the commit list sit one layer up. */
+/* One surface, edge to edge. Every panel the sidebar opens — the file tree, the
+   terminal, this graph — paints the same theme colour, so an expanded panel never
+   shows a seam where one of them begins. The columns here are told apart by their
+   dividers rather than by a second tone: that extra tone was what made this panel
+   disagree with the terminal sitting next to it. */
 .state {
   display: flex;
   flex: 1 1 auto;
@@ -70,7 +71,8 @@
 }
 
 /* The repository column lists every repository the scan found; the branch
-   column beside it describes the one that is selected. */
+   column beside it describes the one that is selected. Both are the panel's own
+   fill — the divider is what separates them, not a second tone. */
 .repos {
   display: flex;
   flex: none;
@@ -78,7 +80,7 @@
   width: 160px;
   overflow-y: auto;
   border-right: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
+  background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
 }
 
 .repoRow {
@@ -126,7 +128,7 @@
   width: 150px;
   overflow-y: auto;
   border-right: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
+  background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
 }
 
 .sectionTitle {
@@ -135,7 +137,7 @@
   z-index: 2;
   padding: 7px 10px 5px;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
+  background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-tertiary);
   font-size: 10px;
   letter-spacing: .5px;
@@ -179,13 +181,16 @@
 }
 
 /* The lane column is capped rather than sized by the widest history: past the
-   cap it scrolls sideways so the commit list and detail pane keep their room. */
+   cap it scrolls sideways so the commit list and detail pane keep their room.
+   It paints the same fill as the list beside it — the lane area is empty space,
+   not a third tone. */
 .graph {
   flex: none;
   position: relative;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
+  background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
   scrollbar-width: thin;
 }
 
@@ -197,7 +202,7 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow-y: auto;
-  background: var(--dsw-alias-bg-layer-1);
+  background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
 }
 
 /* The border and padding are inside the 38px: the graph is positioned with the
@@ -266,7 +271,7 @@
   padding: 14px;
   overflow-y: auto;
   border-left: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
+  background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
 }
 
 .placeholder {

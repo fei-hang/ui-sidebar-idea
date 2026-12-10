@@ -45,6 +45,40 @@ const FIT_THROTTLE_MS = 80
  */
 const FIT_SETTLE_MS = 120
 
+/**
+ * Read one design token from the page, as a resolved colour.
+ *
+ * The emulator paints its own background rather than showing the box behind it,
+ * so it cannot inherit the panel's fill from CSS: the value has to be read out of
+ * the theme and handed to the terminal. Custom properties are already substituted
+ * at computed-value time, so a token defined as another token arrives as a colour.
+ * @param name - the custom property, including its leading dashes.
+ * @param fallback - the colour to use when the page does not define it.
+ * @returns a CSS colour the emulator can paint.
+ */
+function token(name: string, fallback: string): string {
+  if (typeof window === 'undefined') return fallback
+  const value = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return value === '' ? fallback : value
+}
+
+/**
+ * The palette the emulator draws with, taken from the page's current theme.
+ *
+ * The background is the same fill every expanded panel uses, which is what makes
+ * the terminal look like part of the sidebar instead of a black rectangle inside
+ * it — and it follows a light theme, where a hardcoded black would be unreadable.
+ * @returns the theme object to hand to the emulator.
+ */
+function readTheme(): { background: string; foreground: string; cursor: string; selectionBackground: string } {
+  return {
+    background: token('--dsh-idea-body-fill', '#000'),
+    foreground: token('--dsw-alias-label-primary', '#e6e6e6'),
+    cursor: token('--dsw-alias-label-primary', '#e6e6e6'),
+    selectionBackground: token('--dsw-alias-interactive-bg-active', 'rgba(88, 166, 255, .3)'),
+  }
+}
+
 /** Props of one drawn terminal. */
 export interface TerminalScreenProps {
   /** The Session's terminal view, already mounted by its owner. */
@@ -125,6 +159,7 @@ export function TerminalScreen({ view, label, visible }: TerminalScreenProps): R
       fontSize: FONT_SIZE,
       fontFamily: FONT_STACK,
       scrollback: environment?.scrollback ?? DEFAULT_SCROLLBACK,
+      theme: readTheme(),
     })
     const fit = new FitAddon()
     terminal.loadAddon(fit)
@@ -189,10 +224,24 @@ export function TerminalScreen({ view, label, visible }: TerminalScreenProps): R
         schedule()
       })
     dragWatch?.observe(panel as Element, { attributes: true, attributeFilter: ['data-dragging'] })
+    // The emulator holds the colours it was created with, so a theme switch has
+    // to be pushed back in. The page announces one by rewriting the root
+    // element's attributes; the system's own light/dark preference is the other
+    // way the tokens can change underneath a mounted screen.
+    const repaint = (): void => { terminal.options.theme = readTheme() }
+    const themeWatch = new MutationObserver(repaint)
+    themeWatch.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'],
+    })
+    const scheme = window.matchMedia('(prefers-color-scheme: dark)')
+    scheme.addEventListener('change', repaint)
     fitScreen()
     return () => {
       observer.disconnect()
       dragWatch?.disconnect()
+      themeWatch.disconnect()
+      scheme.removeEventListener('change', repaint)
       if (timer !== null) window.clearTimeout(timer)
       input.dispose()
       terminalRef.current = null
