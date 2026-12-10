@@ -32,6 +32,8 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-files/client'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
 import type { SidebarFilesActions } from './actions.ts'
+import type { DirectoryFollower } from './watch.ts'
+import { createFileOps, type FileOps } from './ops.ts'
 import { FilesBody, NS } from './FilesBody.tsx'
 import { FilesButton } from '../../buttons/top/files/FilesButton.tsx'
 import { de, en, es, fr, ja, pt, ru, zh, type SidebarFilesIdeaKey } from '../../locales/files.ts'
@@ -46,13 +48,53 @@ const BUTTON_ID = 'files'
  * conversation package owns the input machine and may load after this one, so
  * the shape is read through `ctx.get` at call time rather than imported.
  */
+/**
+ * One file mention as the composer's own insertion path expects it.
+ *
+ * A mention typed by hand is plain text that the editor later scans and turns
+ * into a chip. This is the chip's own payload instead: inserting it directly
+ * skips the scan, so the editor never sees a stray `@path` in the draft and
+ * the mention cannot be mangled by the caret moving mid-scan.
+ */
+interface ReferenceInsert {
+  /** Always `reference`: the chip kind that points at a workspace path. */
+  readonly source: 'reference'
+  /** The `@path` token the chip stands for, which is also what a click resolves. */
+  readonly ref: string
+  /** What the chip shows: a file's name, or a directory's name and slash. */
+  readonly label: string
+  /** Which icon the chip draws. */
+  readonly appearance: 'file' | 'folder'
+  /** The chip's plain-text form, which is what the model receives. */
+  readonly clipboardText: string
+}
+
+/**
+ * One Session's composer, as the conversation package hands it out.
+ *
+ * `addFiles` is the same door the composer's own attach menu goes through, so
+ * a mention inserted here behaves exactly like one the reader attached: it
+ * lands at the caret, it arrives as a chip, and the caret ends up behind it.
+ */
+interface ComposerShell {
+  /** Focus the editor without moving its caret. */
+  focus(): void
+  /**
+   * Insert file mentions at the composer's live selection.
+   * @param references - the chips to insert, in order.
+   * @param ids - attachment ids to admit alongside them; empty for a plain mention.
+   * @returns whether the editor accepted the insertion.
+   */
+  addFiles(references: readonly ReferenceInsert[], ids: readonly string[]): boolean
+}
+
 interface ComposerFace {
   readonly input: {
     requestDraftInitialization(
       binding: unknown,
       options: { readonly prompt?: string; readonly whenDraftExists?: 'replace' | 'append' | 'keep' },
     ): 'applied' | 'preserved' | 'blocked'
-    for(actx: unknown): { focus(): void }
+    for(actx: unknown): ComposerShell
   }
 }
 
@@ -72,14 +114,53 @@ function relativeKeyOf(root: string, key: string): string {
 }
 
 /**
+ * Hand the keyboard to the composer, waiting out the menu that asked for it.
+ *
+ * The context menu restores focus to the panel it opened over while it closes,
+ * and that restore can land after this action returns — one frame later, or
+ * two. A single focus call therefore sometimes loses the composer again, which
+ * reads as "the mention is there, but I have to click before I can type". This
+ * asks for focus once per frame until the composer really holds the caret, and
+ * gives up after a few frames rather than fighting a reader who moved on.
+ * @param resolve - the composer to focus, resolved fresh on every attempt.
+ * @param frames - how many frames the menu's restore is given to finish.
+ * @param settled - runs once the composer holds the caret.
+ */
+function focusComposer(
+  resolve: () => ComposerShell | undefined,
+  frames: number,
+  settled: () => void,
+): void {
+  const attempt = (left: number): void => {
+    let shell: ComposerShell | undefined
+    try {
+      shell = resolve()
+    } catch {
+      shell = undefined
+    }
+    if (shell === undefined) return
+    try {
+      shell.focus()
+    } catch {
+      return
+    }
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.hasAttribute('data-composer-input')) {
+      settled()
+      return
+    }
+    if (left > 1) requestAnimationFrame(() => { attempt(left - 1) })
+  }
+  requestAnimationFrame(() => { attempt(frames) })
+}
+
+/**
  * Put the caret at the end of the composer that just took focus.
  *
- * The composer's own focus restores the selection it last held, which is not
- * necessarily the end of the draft this plugin just appended to: the mention
- * turns into a reference entity a moment later, and the entity's insertion
- * leaves the restored caret in front of it. Collapsing the DOM selection onto
- * the end of the focused editable is what the editor syncs back into its own
- * state, so the next keystroke lands after the mention.
+ * Only the plain-token fallback needs this: it writes text, not a chip, so the
+ * editor has no inserted node to leave the caret behind. Collapsing the DOM
+ * selection onto the end of the focused editable is what the editor syncs back
+ * into its own state, so the next keystroke lands after the mention.
  */
 function caretToEnd(): void {
   const root = document.activeElement
@@ -157,6 +238,26 @@ export interface FilesPanelInjected {
    * @param directory - whether the entry is a directory, which the grammar spells with a trailing slash.
    */
   reference: (sessionId: SessionId, path: string, directory: boolean) => void
+  /**
+   * Follow one directory's filesystem invalidations.
+   *
+   * The Host already watches the directory this stream names and reports a
+   * frame whenever its metadata changes, so the tree can relist on its own
+   * instead of waiting for the reader to press refresh. A directory the Host
+   * refuses to watch ends the iterable quietly.
+   * @param sessionId - the Session whose workspace root the path resolves against.
+   * @param path - the directory to watch, as a tree key.
+   * @param signal - ends the watch when the directory leaves the tree.
+   * @returns one item per invalidation the Host reports.
+   */
+  watch: DirectoryFollower
+  /**
+   * The row actions for one Session: copy a path, reveal it in the desktop's
+   * file manager, and rename or create entries through the Host.
+   * @param sessionId - the Session whose workspace the actions act on.
+   * @returns that Session's actions.
+   */
+  ops: (sessionId: SessionId) => FileOps
   /** Tree state bound to the body's selector hook. */
   hooks: {
     tree: ReturnType<typeof createTreeStore>['state']
@@ -181,6 +282,25 @@ export function applyFiles(ctx: ClientContext, selectRail: (id: string | null) =
     if (!result.ok) return result
     return { ok: true, value: { entries: result.value.entries, truncated: result.value.truncated } }
   }
+  // The Host owns the filesystem watch; this only binds its stream to the
+  // Remote face the panel already lists through. The handle is disposed on the
+  // way out as well as on abort: a stream nobody disposes keeps its Host watch
+  // alive, and a closed folder must not leave one behind.
+  const watch: FilesPanelInjected['watch'] = (sessionId, path, signal) => {
+    const stream = ctx.remote.workspaceFiles.changes(sessionId, path, signal)
+    return {
+      async *[Symbol.asyncIterator]() {
+        const stop = (): void => { stream.dispose() }
+        signal.addEventListener('abort', stop, { once: true })
+        try {
+          for await (const frame of stream) yield frame
+        } finally {
+          signal.removeEventListener('abort', stop)
+          stream.dispose()
+        }
+      },
+    }
+  }
   // A line travels as a navigation parameter, not as part of the address: the
   // file is one piece of content whether it is opened at its top or at line
   // 400, so the same tab is revealed and told where to land.
@@ -196,35 +316,74 @@ export function applyFiles(ctx: ClientContext, selectRail: (id: string | null) =
     const binding = ctx.sessions.binding(sessionId)
     const conversation = ctx.get('conversation') as ComposerFace | undefined
     if (binding === undefined || conversation === undefined) return
-    const mention = mentionOf(relativeKeyOf(rootOf(sessionId) ?? '', path), directory)
+    const relative = relativeKeyOf(rootOf(sessionId) ?? '', path)
+    const mention = mentionOf(relative, directory)
     if (mention === undefined) return
-    // The trailing space is what ends the mention. The composer paints an `@`
-    // token up to the next whitespace, so a mention without one swallows
-    // whatever the reader types next into the same token.
-    const result = conversation.input.requestDraftInitialization(binding, {
-      prompt: `${mention} `,
-      whenDraftExists: 'append',
-    })
-    if (result === 'blocked') return
-    // The mention is only useful once the reader can type after it, but the
-    // menu that asked for it is still closing and would hand focus back to the
-    // panel it opened over. Waiting one frame lets that restore finish first.
-    requestAnimationFrame(() => {
+    // A chip carries its own label, so the reader sees the file name rather
+    // than the whole path, and the model still receives the `@path` token.
+    const name = relative.replace(/\/+$/, '').split('/').pop() ?? relative
+    const chip: ReferenceInsert = {
+      source: 'reference',
+      ref: mention,
+      label: directory ? `${name}/` : name,
+      appearance: directory ? 'folder' : 'file',
+      clipboardText: mention,
+    }
+    // The mention belongs where the caret already is: a reader who wrote half a
+    // sentence and then picked a file expects it dropped in at that point, not
+    // stapled to the end of what they wrote. `addFiles` reads the editor's own
+    // retained selection, which survives the editor losing focus to the menu.
+    const resolve = (): ComposerShell | undefined => {
       try {
-        conversation.input.for(binding.ctx).focus()
+        return conversation.input.for(binding.ctx)
       } catch {
-        // A composer that is not mounted yet has nothing to focus; the draft is
-        // still there when it mounts.
-        return
+        return undefined
       }
-      // The `@` token becomes a reference entity one update later, and that
-      // update can move the restored caret. Placing it on the next frame puts
-      // it after the entity rather than inside it.
+    }
+    const shell = resolve()
+    // Order matters, and this is the whole trick. An insertion into an editor
+    // that does not hold the keyboard updates the draft but leaves the DOM
+    // caret where it was, so the next focus restores the position the reader
+    // had *before* the chip existed — the caret ends up in front of the new
+    // mention instead of behind it. Asking for the keyboard first, then
+    // inserting, lets the editor place the caret behind the node it just
+    // inserted, exactly the way typing does.
+    try {
+      shell?.focus()
+    } catch {
+      // A composer that is not mounted has nothing to focus; the insertion
+      // below still writes the chip and the fallback covers the rest.
+    }
+    let inserted = false
+    try {
+      inserted = shell?.addFiles([chip], []) ?? false
+    } catch {
+      // A composer that is not mounted has no editor to write into; the
+      // fallback below still puts the mention in the draft.
+      inserted = false
+    }
+    if (!inserted) {
+      // Nothing inserted means no chip, so the plain token is the only thing
+      // left to offer. It is appended because a draft that refused the chip
+      // also has no live caret to aim at.
+      const result = conversation.input.requestDraftInitialization(binding, {
+        prompt: `${mention} `,
+        whenDraftExists: 'append',
+      })
+      if (result === 'blocked') return
       requestAnimationFrame(caretToEnd)
-    })
+      return
+    }
+    // The menu that asked for this is still closing and hands focus back to the
+    // panel it opened over — sometimes a frame after this returns. Focus is
+    // re-asked every frame until the composer really holds the caret, so the
+    // next keystroke lands after the mention instead of needing a click first.
+    focusComposer(resolve, 4, () => {})
   }
   const injected = (): FilesPanelInjected => ({
     list,
+    watch,
+    ops: opsFor,
     open,
     expand: tree.expand,
     setCurrent: tree.setCurrent,
@@ -253,6 +412,18 @@ export function applyFiles(ctx: ClientContext, selectRail: (id: string | null) =
   // The Session's own workspace root: the tree draws keys relative to it, and
   // the listing endpoint takes it back as an absolute path.
   const rootOf = (sessionId: SessionId): string | undefined => ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
+  // Built here rather than inside the body: the actions need the workspace
+  // root, which the Session list holds and the panel body only sees through
+  // its own Session. One instance per Session, so a panel that switches
+  // Sessions never acts on the one it left.
+  const opsBySession = new Map<SessionId, FileOps>()
+  const opsFor = (sessionId: SessionId): FileOps => {
+    const existing = opsBySession.get(sessionId)
+    if (existing !== undefined) return existing
+    const created = createFileOps(ctx, () => rootOf(sessionId))
+    opsBySession.set(sessionId, created)
+    return created
+  }
   // Reveal, never toggle: a caller asking for a path wants to see it, so the
   // rail service opens the column when it is collapsed. A directory is itself
   // opened; a file only opens the chain above it, since the tree lists

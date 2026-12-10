@@ -1,12 +1,28 @@
 /**
  * Host plugin body.
  *
- * The package contributes browser presentation, but its one Host duty — serving
- * the git-history scan route — needs the web server, so `inject` has to be
- * re-exported here as well: the loader reads the plugin's entry module, and a
- * name exported only from an inner module is invisible to it. Without this the
- * fiber mounted before any web server existed, `ctx.webServer` was undefined,
- * and the scan route was never registered — which is why the panel waited out
- * its timeout instead of getting an answer.
+ * The package contributes browser presentation, but its Host duties need the
+ * web server, so `inject` has to be re-exported here as well: the loader reads
+ * the plugin's entry module, and a name exported only from an inner module is
+ * invisible to it. Without this the fiber mounted before any web server
+ * existed, `ctx.webServer` was undefined, and the routes were never registered.
+ *
+ * Cordis calls one `apply` per plugin, so both routes are mounted from here
+ * rather than by exporting two entry points: the git-history scan, and the file
+ * tree's write actions.
  */
-export { apply, inject } from './host/git-history.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import { apply as applyGitHistory } from './host/git-history.ts'
+import { apply as applyFileOps } from './host/file-ops.ts'
+
+/** Required Host services: the route carrier both halves register against. */
+export const inject = ['webServer']
+
+/**
+ * Host plugin body: mount every route this package serves.
+ * @param ctx - Host context carrying `webServer`.
+ */
+export function apply(ctx: Context): void {
+  applyGitHistory(ctx)
+  applyFileOps(ctx)
+}

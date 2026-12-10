@@ -16,7 +16,7 @@
 import {
   useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type MouseEvent,
 } from 'react'
-import { Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Menu, Modal, Toast, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { RemoteFailure } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
@@ -30,6 +30,8 @@ import type { FileTreeInput, LevelState, TreeEntry } from '@deepseek-ai/dsh-clie
 import type { FilesPanelInjected } from './index.ts'
 import { FolderIcon } from '../../buttons/top/files/FolderIcon.tsx'
 import { NO_TREE } from './tree-store.ts'
+import { createDirectoryWatchSet, type DirectoryWatchSet } from './watch.ts'
+import type { MutationFailureCode, MutationOp } from './ops.ts'
 import { directoriesOf, entriesOf } from './tree.ts'
 import css from './FilesBody.module.css'
 
@@ -48,6 +50,12 @@ interface MenuTarget {
   readonly path: string
   /** Whether the entry is a directory, which a mention spells with a trailing slash. */
   readonly directory: boolean
+  /**
+   * Whether this is the workspace root row rather than a listed entry. The root
+   * is a directory, but it has no name of its own to change and no parent to
+   * mention it from, so those two rows are offered disabled.
+   */
+  readonly root?: boolean
 }
 
 /** One open context menu: where it opened, and the row it opened over (if any). */
@@ -60,14 +68,20 @@ interface ContextMenuState {
  * Read the row a right-click landed on.
  *
  * The tree marks each entry's `<li>` with `data-files-path` and
- * `data-files-entry`. Anything else — the panel's own padding, a loading line,
- * the workspace-root row this body draws — has no target, and the menu then
- * offers only the panel-wide action.
+ * `data-files-entry`; the workspace-root row this body draws marks itself with
+ * `data-files-idea-root` instead, because the tree never draws the root. Both
+ * are targets: the root is a directory the reader can copy, reveal into, and
+ * create entries under. The panel's own padding and its loading line have
+ * neither mark, and the menu then offers only the panel-wide action.
  * @param from - the element under the pointer.
- * @returns the entry to reference, or null when the click missed every entry.
+ * @param root - the workspace root, which the root row stands for.
+ * @returns the entry to act on, or null when the click missed every row.
  */
-function targetOf(from: Element | null): MenuTarget | null {
+function targetOf(from: Element | null, root: string | undefined): MenuTarget | null {
   if (from === null) return null
+  if (root !== undefined && from.closest('[data-files-idea-root]') !== null) {
+    return { path: root, directory: true, root: true }
+  }
   const row = from.closest('[data-files-path]')
   const path = row?.getAttribute('data-files-path')
   if (row === null || path === undefined || path === null || path === '') return null
@@ -153,7 +167,7 @@ function describeFailure(failure: RemoteFailure, t: TranslateNS<typeof NS>): str
  * @returns the panel body.
  */
 export function FilesBody({
-  sessionId, useSessions, useTree, t, list, open, expand, setCurrent, reference, renderFactorySlot,
+  sessionId, useSessions, useTree, t, list, watch, ops, open, expand, setCurrent, reference, renderFactorySlot,
 }: FilesBodyProps) {
   // The listing endpoint names the workspace root as a non-empty path, so the
   // tree is rooted at the Session's working directory rather than at ''.
@@ -163,6 +177,10 @@ export function FilesBody({
   // Directories a listing is already in flight for, so one open directory is
   // read once however many renders ask for it.
   const pending = useRef(new Set<string>())
+  // Directories whose contents changed while their listing was in flight. The
+  // read that was already running saw the old tree, so it is run once more as
+  // soon as it lands: a change that arrives mid-read is never lost.
+  const again = useRef(new Set<string>())
   // The right-click menu: the point it was opened at and the row under it, or
   // null while it is down. The point is state rather than a ref so a second
   // right-click elsewhere moves an open menu instead of leaving it where the
@@ -177,6 +195,19 @@ export function FilesBody({
   // and the menu treats a return target that left the document as a reason to
   // close itself. The box is also the element a keyboard can actually use here.
   const panelRef = useRef<HTMLDivElement>(null)
+  // The one dialog the tree can open: renaming an entry, or naming a new one.
+  // Its target is captured when it opens, so a watch relisting the tree while
+  // the dialog is up cannot change what it acts on.
+  const [dialog, setDialog] = useState<{ op: MutationOp; path: string } | null>(null)
+  const [draft, setDraft] = useState('')
+  // One banner at a time; the sequence restarts the fade when the same text is
+  // reported twice in a row.
+  const [toast, setToast] = useState<{ text: string; seq: number } | null>(null)
+  const toastSeq = useRef(0)
+  const say = useCallback((text: string): void => {
+    toastSeq.current += 1
+    setToast({ text, seq: toastSeq.current })
+  }, [])
 
   const load = useCallback((
     session: SessionId,
@@ -184,7 +215,10 @@ export function FilesBody({
     signal?: AbortSignal,
     quiet = false,
   ): void => {
-    if (pending.current.has(path)) return
+    if (pending.current.has(path)) {
+      if (quiet) again.current.add(path)
+      return
+    }
     pending.current.add(path)
     // A refresh re-reads directories that are already drawn: keeping their
     // last listing until the new one lands stops the tree from blinking back
@@ -199,6 +233,7 @@ export function FilesBody({
           ? { kind: 'ready', level: result.value }
           : { kind: 'failed', failure: result.error },
       }))
+      if (again.current.delete(path)) load(session, path, undefined, true)
     })
   }, [list])
 
@@ -211,10 +246,44 @@ export function FilesBody({
     for (const path of [root, ...intent.expanded]) load(sessionId, path, undefined, true)
   }, [sessionId, root, intent.expanded, load])
 
+  // The watched directories follow the tree the reader is drawing. The set is
+  // created once per `watch` face and kept in state rather than a ref, so the
+  // effect below re-syncs after a re-creation instead of leaving it empty.
+  const [watches, setWatches] = useState<DirectoryWatchSet | null>(null)
+  // The relist the watch calls is the same quiet load a refresh uses: the drawn
+  // entries stay on screen until the new listing lands, so an outside change
+  // never blinks the tree back to its loading line.
+  const relist = useRef<(path: string) => void>(() => {})
+  useEffect(() => {
+    relist.current = (path) => {
+      if (sessionId === undefined) return
+      load(sessionId, path, undefined, true)
+    }
+  })
+  useEffect(() => {
+    const set = createDirectoryWatchSet({
+      follow: (session, path, signal) => watch(session, path, signal),
+      onChange: (path) => { relist.current(path) },
+    })
+    setWatches(set)
+    return () => {
+      setWatches(null)
+      set.dispose()
+    }
+  }, [watch])
+  // Only the directories the tree is showing are watched: the root and every
+  // open folder. Closing a folder stops its watch, so a large workspace costs
+  // one Host watch per open directory and nothing more.
+  useEffect(() => {
+    if (watches === null) return
+    watches.sync(sessionId, sessionId === undefined || root === undefined ? [] : [root, ...intent.expanded])
+  }, [watches, sessionId, root, intent.expanded])
+
   // A new Session reads its own workspace from scratch: no directory of the
   // previous Session may survive into this one's tree.
   useEffect(() => {
     pending.current.clear()
+    again.current.clear()
     setLevels({})
     if (sessionId === undefined || root === undefined) return
     const controller = new AbortController()
@@ -294,16 +363,60 @@ export function FilesBody({
         </>
       )
 
+  // One failure code as a sentence. A name the Host refused is the common case
+  // and deserves its own words rather than the raw message it sent back.
+  const describeMutation = useCallback((code: MutationFailureCode, message: string): string => {
+    if (code === 'exists') return t('error.exists')
+    if (code === 'bad-request') return t('error.badName')
+    if (code === 'outside-workspace') return t('error.outsideWorkspace')
+    if (code === 'not-found') return t('error.notFound')
+    return t('error.failed', { message })
+  }, [t])
+
+  // Run one mutation and relist the directory it touched. A rename moves the
+  // entry between two listings — the folder it left and the one it joined are
+  // the same folder — so relisting the containing directory covers both.
+  const mutate = useCallback((op: MutationOp, path: string, name: string): void => {
+    if (sessionId === undefined) return
+    void ops(sessionId).mutate(op, path, name).then((result) => {
+      if (!result.ok) {
+        say(describeMutation(result.code, result.message))
+        return
+      }
+      const parent = op === 'rename' ? path.slice(0, Math.max(path.lastIndexOf('/'), 0)) : path
+      // A renamed entry keeps its old key in the tree until the relist lands;
+      // clearing the mark now stops a highlight sitting on a path that is gone.
+      if (op === 'rename' && intent.current === path) setCurrent(sessionId, null)
+      load(sessionId, parent === '' ? (root ?? parent) : parent, undefined, true)
+      say(t('toast.done'))
+    })
+  }, [sessionId, ops, root, load, say, describeMutation, t, intent.current, setCurrent])
+
   // Right-click anywhere in the panel — empty space included — reads the
   // workspace again. Over a row it also offers to put that path in the
   // composer, which is the one thing a click on the row cannot do. The menu is
   // placed at the pointer rather than under an anchor, so it opens where the
   // reader aimed instead of at a corner of the panel.
-  const items: MenuEntry[] = menu?.target == null
+  const target = menu?.target ?? null
+  // The workspace root is a directory like any other for the path rows, but it
+  // has no name to change and no parent to be mentioned from.
+  const onRoot = target?.root === true
+  const items: MenuEntry[] = target == null
     ? [{ id: 'refresh', label: t('menu.refresh') }]
     : [
-      { id: 'reference', label: t('menu.reference') },
+      { id: 'reference', label: t('menu.reference'), disabled: onRoot },
       { type: 'separator', id: 'reference-separator' },
+      { id: 'copyAbsolute', label: t('menu.copyAbsolute') },
+      { id: 'copyRelative', label: t('menu.copyRelative') },
+      { id: 'reveal', label: t('menu.reveal') },
+      { type: 'separator', id: 'path-separator' },
+      { id: 'rename', label: t('menu.rename'), disabled: onRoot },
+      // A new entry lands inside the directory that was right-clicked, which
+      // for a file is its parent: offering it on a file would create a sibling
+      // nobody pointed at.
+      { id: 'newFolder', label: t('menu.newFolder'), disabled: !target.directory },
+      { id: 'newFile', label: t('menu.newFile'), disabled: !target.directory },
+      { type: 'separator', id: 'write-separator' },
       { id: 'refresh', label: t('menu.refresh') },
     ]
   const onContextMenu = (event: MouseEvent<HTMLDivElement>): void => {
@@ -311,7 +424,7 @@ export function FilesBody({
     if (sessionId === undefined || root === undefined) return
     setMenu({
       at: { x: event.clientX, y: event.clientY },
-      target: targetOf(event.target instanceof Element ? event.target : null),
+      target: targetOf(event.target instanceof Element ? event.target : null, root),
     })
   }
 
@@ -330,11 +443,28 @@ export function FilesBody({
         items={items}
         anchorPoint={menu?.at}
         onSelect={(id) => {
-          const target = menu?.target ?? null
+          const picked = menu?.target ?? null
           setMenu(null)
           if (id === 'refresh') refresh()
-          else if (id === 'reference' && sessionId !== undefined && target !== null) {
-            reference(sessionId, target.path, target.directory)
+          else if (picked === null || sessionId === undefined) return
+          else if (id === 'reference') reference(sessionId, picked.path, picked.directory)
+          else if (id === 'copyAbsolute' || id === 'copyRelative') {
+            const action = ops(sessionId)
+            const copying = id === 'copyAbsolute' ? action.copyAbsolute(picked.path) : action.copyRelative(picked.path)
+            void copying.then((copied) => { say(copied ? t('toast.copied') : t('toast.copyFailed')) })
+          }
+          else if (id === 'reveal') {
+            void ops(sessionId).reveal(picked.path).then((opened) => {
+              say(opened ? t('toast.revealed') : t('toast.revealFailed'))
+            })
+          }
+          else if (id === 'rename') {
+            setDraft(baseNameOf(picked.path))
+            setDialog({ op: 'rename', path: picked.path })
+          }
+          else if (id === 'newFolder' || id === 'newFile') {
+            setDraft('')
+            setDialog({ op: id === 'newFolder' ? 'mkdir' : 'createFile', path: picked.path })
           }
         }}
         onClose={() => { setMenu(null) }}
@@ -345,6 +475,51 @@ export function FilesBody({
         contextual
         autoFocus
       />
+      <Modal
+        open={dialog !== null}
+        onClose={() => { setDialog(null) }}
+        closeLabel={t('dialog.cancel')}
+        title={dialog?.op === 'rename'
+          ? t('dialog.renameTitle')
+          : dialog?.op === 'mkdir' ? t('dialog.newFolderTitle') : t('dialog.newFileTitle')}
+        footer={(
+          <>
+            <Button variant="ghost" onClick={() => { setDialog(null) }}>{t('dialog.cancel')}</Button>
+            <Button
+              variant="primary"
+              disabled={draft.trim() === ''}
+              onClick={() => {
+                if (dialog === null) return
+                mutate(dialog.op, dialog.path, draft)
+                setDialog(null)
+              }}
+            >
+              {t('dialog.confirm')}
+            </Button>
+          </>
+        )}
+      >
+        <Input
+          data-modal-autofocus=""
+          value={draft}
+          placeholder={dialog?.op === 'rename'
+            ? t('dialog.renameLabel')
+            : dialog?.op === 'mkdir' ? t('dialog.newFolderLabel') : t('dialog.newFileLabel')}
+          onChange={(event) => { setDraft(event.target.value) }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || draft.trim() === '' || dialog === null) return
+            mutate(dialog.op, dialog.path, draft)
+            setDialog(null)
+          }}
+        />
+      </Modal>
+      {toast === null ? null : (
+        <Toast
+          key={toast.seq}
+          text={toast.text}
+          onDone={() => { setToast(current => current !== null && current.seq === toast.seq ? null : current) }}
+        />
+      )}
     </div>
   )
 }
