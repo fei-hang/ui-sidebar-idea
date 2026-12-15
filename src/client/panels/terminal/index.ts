@@ -316,7 +316,12 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
       // would pull the panel back to a Session the user left.
       if (sessionId !== session) return
       recoveries += 1
-      if (snapshot.issue === 'missingTerminal') reopen(key, sessionId)
+      // A terminal that never got an identity failed in its own creation: the
+      // shell it asked for is gone, the Session is full, or discovery failed.
+      // Refreshing repeats that same request against the same dead binding, so
+      // the tab would settle on "unavailable". Reopening drops the binding and
+      // lets the Host start its own default shell instead.
+      if (snapshot.issue === 'missingTerminal' || snapshot.info === undefined) reopen(key, sessionId)
       else {
         syncHolds()
         void view.refresh()
@@ -335,8 +340,9 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
    */
   const reopen = (key: string, sessionId: SessionId): void => {
     const controller = terminals()
+    if (controller === undefined) return
     const claim = claimed.get(key)
-    if (controller === undefined || claim === undefined) return
+    if (claim === undefined) return
     const previous = views.get(key)
     if (previous !== undefined) forget(previous)
     views.delete(key)
@@ -347,6 +353,35 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
     views.set(key, view)
     watch(view, key, sessionId)
     if (previous === undefined || current.getSnapshot() === previous) current.set(view)
+  }
+  /**
+   * Retry one tab after the user asked for it.
+   *
+   * A terminal whose Host process is gone cannot be refreshed back to life: the
+   * view would ask for the same dead identity and fail with `missingTerminal`
+   * again, so pressing retry would leave the panel saying "unavailable" for
+   * ever. That one failure drops the binding and opens a fresh terminal
+   * instead; every other failure keeps its process and only needs a reattach.
+   * @param sessionId - the Session the tab's terminal belongs to.
+   * @param tab - the panel tab to recover.
+   */
+  const recoverTab = (sessionId: SessionId, tab: string): void => {
+    const key = claimKeyOf(sessionId, tab)
+    const view = views.get(key)
+    if (view === undefined) {
+      ensure(sessionId, tab)
+      return
+    }
+    const state = view.state.getSnapshot()
+    // A terminal that never started has nothing to reattach to: the create
+    // itself is what failed, and repeating it with the same shell would fail
+    // again. Reopening allocates a new terminal on the Host's own default.
+    if (state.issue === 'missingTerminal' || state.info === undefined) {
+      reopen(key, sessionId)
+      return
+    }
+    syncHolds()
+    view.connect()
   }
   /**
    * Key one Session's tab.
@@ -401,11 +436,23 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
     const controller = terminals()
     if (controller === undefined) return undefined
     const occurrence = occurrenceOf(tab)
+    // A saved shell can stop existing — an uninstalled Git, a moved PowerShell —
+    // and the Host refuses to launch a path it did not report. Falling back to
+    // its own default here is what keeps such a tab from failing every time it
+    // is opened; once discovery has run, that list is the only truth.
+    const known = discovered.getSnapshot()
+    const launchable = shellPath === '' || known.length === 0 || known.some(shell => shell.path === shellPath)
     // The claim has to be in place before the view exists: `view` opens its own
     // hold and then reconciles, which drops any hold no tab claims.
     claimed.set(key, { sessionId, tab, ...occurrence })
     syncHolds(true)
-    const view = controller.view(sessionId, occurrence.tabId, occurrence.contentId, undefined, shellPath === '' ? undefined : shellPath)
+    const view = controller.view(
+      sessionId,
+      occurrence.tabId,
+      occurrence.contentId,
+      undefined,
+      launchable && shellPath !== '' ? shellPath : undefined,
+    )
     syncHolds(true)
     views.set(key, view)
     watch(view, key, sessionId)
@@ -516,6 +563,7 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
         sessionId,
         panel,
         ensure,
+        recover: recoverTab,
         discover: (id: SessionId) => { if (discovered.getSnapshot().length === 0) discoverShells(id) },
         hooks: { panel: panel.state, terminal: current },
       }),

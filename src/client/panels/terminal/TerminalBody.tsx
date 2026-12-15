@@ -33,6 +33,8 @@ export interface TerminalBodyInjected {
   readonly panel: TerminalPanel
   /** Open (or focus) one tab's terminal, launching it with `shellPath` when new. */
   readonly ensure: (sessionId: SessionId, tabId: string, shellPath?: string) => TerminalView | undefined
+  /** Ask for one tab's terminal again after it failed; reopens a lost Host process. */
+  readonly recover: (sessionId: SessionId, tabId: string) => void
   /** Ask the Host for the shells it can launch; a no-op once they are known. */
   readonly discover: (sessionId: SessionId) => void
   /** The stores this seat re-renders from. */
@@ -60,7 +62,7 @@ type Copy = PropsLocale<typeof NS>['t']
  */
 export function TerminalBody(props: TerminalBodyProps): ReactNode {
   const {
-    sessionId, panel: store, ensure, discover, visible,
+    sessionId, panel: store, ensure, recover, discover, visible,
     usePanel, useTerminal, t,
   } = props
   const panel = usePanel(value => value)
@@ -108,7 +110,15 @@ export function TerminalBody(props: TerminalBodyProps): ReactNode {
       </div>
     )
   }
-  return <TerminalSurface view={view} label={t('panel.title')} visible={visible} t={t} />
+  return (
+    <TerminalSurface
+      view={view}
+      label={t('panel.title')}
+      visible={visible}
+      t={t}
+      onRetry={sessionId === undefined ? undefined : () => { recover(sessionId, tab.id) }}
+    />
+  )
 }
 
 /**
@@ -122,9 +132,14 @@ function statusOf(state: TerminalViewState, t: Copy): string | undefined {
   // allocation reports the cap rather than a broken terminal: nothing is wrong
   // with this tab, the Session is simply full.
   if (state.issue === 'terminalLimit') return t('terminal.limit')
+  // A terminal whose Host process is gone is not a broken shell: the binding it
+  // points at has been reclaimed, and the only way forward is a new terminal.
+  if (state.issue === 'missingTerminal') return t('terminal.missing')
   if (state.phase === 'idle' || state.phase === 'loading') return t('terminal.loading')
   if (state.phase === 'creating' || state.phase === 'connecting') return t('terminal.loading')
-  if (state.phase === 'disconnected') return t('terminal.failed')
+  // A dropped carrier is a reconnect, not a dead terminal: the process is still
+  // there, and saying "unavailable" for it would read as the shell having died.
+  if (state.phase === 'disconnected') return t('terminal.disconnected')
   if (state.phase === 'closed') return t('terminal.exited')
   if (state.phase === 'failed') return t('terminal.failed')
   if (state.info?.state === 'exited') return t('terminal.exited')
@@ -142,8 +157,10 @@ function TerminalSurface(props: {
   readonly label: string
   readonly visible: boolean
   readonly t: Copy
+  /** Ask for this terminal again; a lost Host process is reopened by its owner. */
+  readonly onRetry?: (() => void) | undefined
 }): ReactNode {
-  const { view, label, visible, t } = props
+  const { view, label, visible, t, onRetry } = props
   const state = useSyncExternalStore(
     (listener) => view.state.subscribe(listener),
     () => view.state.getSnapshot(),
@@ -155,14 +172,20 @@ function TerminalSurface(props: {
   const failed = state.phase === 'failed' || state.phase === 'disconnected'
   // A full Session cannot be retried into: the slot frees up when a tab closes,
   // so the copy tells the user what to do instead of offering a dead button.
-  const retry = failed && state.issue !== 'terminalLimit'
-    ? (): void => { if (state.info === undefined) void view.refresh(); else view.connect() }
+  // Retrying in the view alone cannot recover a `missingTerminal`: that identity
+  // is gone, so the retry has to go back to the owner, which drops the binding
+  // and allocates a new terminal.
+  const retry = failed && state.issue !== 'terminalLimit' && onRetry !== undefined
+    ? onRetry
     : undefined
+  // Reattaching keeps the shell, reopening starts a new one, so the button says
+  // which of the two pressing it does.
+  const retryLabel = state.phase === 'disconnected' ? t('terminal.reconnect') : t('terminal.retry')
   if (!started) {
     return (
       <div className={css.message} role="status">
         <span>{status ?? t('terminal.loading')}</span>
-        {retry === undefined ? null : <Retry action={retry} label={t('terminal.retry')} />}
+        {retry === undefined ? null : <Retry action={retry} label={retryLabel} />}
       </div>
     )
   }
@@ -175,7 +198,7 @@ function TerminalSurface(props: {
           {failed && state.issue !== 'terminalLimit' && state.error !== undefined
             ? <span className={css.detail}>{state.error}</span>
             : null}
-          {retry === undefined ? null : <Retry action={retry} label={t('terminal.retry')} />}
+          {retry === undefined ? null : <Retry action={retry} label={retryLabel} />}
         </div>
       )}
     </div>
