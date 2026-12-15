@@ -20,5 +20,11 @@ export default defineConfig({
       jsdom: { url: 'http://localhost/' },
     },
     setupFiles: ['tests/setup.ts'],
+    // The Host suites build real repositories with `git` in the system temp
+    // directory. On Windows that can take seconds per `git init`/`commit` under
+    // a virus scanner, so the default five/ten-second budgets are too small for
+    // both a test and the hook that seeds its fixture.
+    testTimeout: 120_000,
+    hookTimeout: 120_000,
   },
 })

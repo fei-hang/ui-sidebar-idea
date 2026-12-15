@@ -7,12 +7,13 @@
  * invisible to it. Without this the fiber mounted before any web server
  * existed, `ctx.webServer` was undefined, and the routes were never registered.
  *
- * Cordis calls one `apply` per plugin, so both routes are mounted from here
- * rather than by exporting two entry points: the git-history scan, and the file
- * tree's write actions.
+ * Cordis calls one `apply` per plugin, so every route is mounted from here
+ * rather than by exporting several entry points: the git-history scan, the
+ * working-tree status read, and the file tree's write actions.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { apply as applyGitHistory } from './host/git-history.ts'
+import { apply as applyGitStatus } from './host/git-status.ts'
 import { apply as applyFileOps } from './host/file-ops.ts'
 
 /** Required Host services: the route carrier both halves register against. */
@@ -24,5 +25,6 @@ export const inject = ['webServer']
  */
 export function apply(ctx: Context): void {
   applyGitHistory(ctx)
+  applyGitStatus(ctx)
   applyFileOps(ctx)
 }
