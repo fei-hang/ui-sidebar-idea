@@ -5,9 +5,11 @@
  * it is one of the controls that replace the sidebar's second column rather
  * than opening the shared bottom panel.
  *
- * The Host runs `git status` and answers with the staged and unstaged lists
- * already separated (host/git-status.ts). This module owns the seat, the fetch,
- * and the click that opens a changed file in the right Sidebar.
+ * The Host finds the repositories the workspace holds with the same walk the
+ * history graph uses, runs `git status` in each of them, and answers with the
+ * staged and unstaged lists already separated (host/git-status.ts). This module
+ * owns the seat, the fetch, and the click that opens a changed file in the right
+ * Sidebar.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -21,7 +23,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { GitStatusButton } from '../../buttons/top/gitstatus/GitStatusButton.tsx'
 import { GitStatusBody, NS } from './GitStatusBody.tsx'
-import { parseCommitAnswer, parseStatus, type GitCommitAnswer, type GitStatusSnapshot } from './status.ts'
+import {
+  parseCommitAnswer, parseStatusReply,
+  type GitCommitAnswer, type GitStatusReply,
+} from './status.ts'
 import { de, en, es, fr, ja, pt, ru, zh, type SidebarGitStatusIdeaKey } from '../../locales/gitstatus.ts'
 
 /** The rail button's id, which also names the panel body it opens. */
@@ -49,7 +54,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 /** The answer one status read produced. */
 export type GitStatusResult =
-  | { readonly ok: true; readonly status: GitStatusSnapshot }
+  | { readonly ok: true; readonly status: GitStatusReply }
   | {
     readonly ok: false
     /** A workspace outside any repository is a state, not an error. */
@@ -64,7 +69,7 @@ export interface GitStatusPanelInjected {
    * Read one Session's working-tree status.
    * @param sessionId - the Session whose workspace is read.
    * @param signal - ends the read when the panel closes or refreshes again.
-   * @returns the snapshot, or why it could not be read.
+   * @returns one snapshot per repository the workspace holds, or why none could be read.
    */
   readonly status: (sessionId: SessionId, signal: AbortSignal) => Promise<GitStatusResult>
   /**
@@ -76,6 +81,7 @@ export interface GitStatusPanelInjected {
   /**
    * Stage and commit the chosen paths.
    * @param sessionId - the Session whose workspace is committed.
+   * @param repo - the repository to commit in, relative to the workspace.
    * @param message - the commit message.
    * @param paths - repository-relative paths, including a rename's old path.
    * @param push - whether to push the branch after committing.
@@ -83,6 +89,7 @@ export interface GitStatusPanelInjected {
    */
   readonly commit: (
     sessionId: SessionId,
+    repo: string,
     message: string,
     paths: readonly string[],
     push: boolean,
@@ -119,22 +126,23 @@ export function applyGitStatus(ctx: ClientContext): void {
     // can explain, not as a failure with a stack trace.
     if (response.status === 404) return { ok: false, code: 'not-a-repository', message: '' }
     if (!response.ok) return { ok: false, code: 'failed', message: `Host 返回了 ${response.status}。` }
-    const snapshot = parseStatus(await response.text())
-    if (snapshot === undefined) return { ok: false, code: 'failed', message: 'Git 状态格式无法识别。' }
-    return { ok: true, status: snapshot }
+    const reply = parseStatusReply(await response.text())
+    if (reply === undefined) return { ok: false, code: 'failed', message: 'Git 状态格式无法识别。' }
+    if (reply.repos.length === 0) return { ok: false, code: 'not-a-repository', message: '' }
+    return { ok: true, status: reply }
   }
   // A changed path opens like a tree entry: the right Sidebar reveals the file
   // and the panel stays where it is, so the reader keeps the list in view.
   const open: GitStatusPanelInjected['open'] = (sessionId, path) => {
     ctx.sidebarRight.openResourceIn(sessionId, fileAddressFor(sessionId, workspaceOf(sessionId), path))
   }
-  const commit: GitStatusPanelInjected['commit'] = async (sessionId, message, paths, push) => {
+  const commit: GitStatusPanelInjected['commit'] = async (sessionId, repo, message, paths, push) => {
     const root = workspaceOf(sessionId)
     if (root === undefined) return { ok: false, message: '没有找到这个会话的工作区。' }
     const response = await fetch(COMMIT_PATH, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ root, message, paths, push }),
+      body: JSON.stringify({ root, repo, message, paths, push }),
       credentials: 'same-origin',
       cache: 'no-store',
     })

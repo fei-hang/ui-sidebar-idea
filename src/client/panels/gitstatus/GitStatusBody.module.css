@@ -1,79 +1,16 @@
 /**
- * The Git-status body: a fixed header with the branch and repository, then the
- * staged and unstaged lists in one scroller.
+ * The Git-status body: the staged and unstaged lists in one scroller, each a
+ * section of repository groups, then the commit bar.
+ *
+ * There is no header: the branch and repository a reader wants to see are on the
+ * group headings, where they belong to the rows underneath them instead of to
+ * the panel as a whole.
  */
 .panel {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-}
-
-.header {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 8px 7px 10px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1);
-}
-
-.identity {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.branch,
-.repo {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.branch {
-  color: var(--dsw-alias-label-primary);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 16px;
-}
-
-.repo {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 14px;
-}
-
-.refresh {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
-}
-
-.refresh:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-primary);
-}
-
-.refresh:disabled {
-  cursor: default;
-  opacity: .45;
-}
-
-.refresh:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-l1);
-  outline-offset: 1px;
 }
 
 /* Quiet refreshes keep the old list on screen; the dimming says a read is in
@@ -98,7 +35,89 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
+}
+
+/* The ladder the three levels sit on.
+ *
+ * Every level starts with a 13px checkbox and a 6px gap, so one level's content
+ * begins exactly 19px after its parent's: the section's box sits at 3px, a
+ * repository's at 22px — under the section's chevron — and a file's at 41px,
+ * under the repository's. Equal steps are what make the three read as one tree
+ * instead of three lists that happen to be stacked.
+ *
+ * The section heading is a category, so it stays small, spaced, and quiet; the
+ * repository heading is the concrete thing a reader commits in, so it is set one
+ * step up in weight and colour and its whole strip is a hover target — it is a
+ * fold control, not a caption. */
+.group {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  margin-bottom: 2px;
+}
+
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 6px 2px 22px;
+  border-radius: 6px;
+}
+
+.groupHead:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.groupToggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.groupToggle:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+.groupToggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-l1);
+  outline-offset: 1px;
+}
+
+.groupName {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The checked-out branch, next to the repository it belongs to. It is the one
+   piece of the old header worth keeping, and here it is unambiguous: a workspace
+   of several projects can be on a different branch in each of them. */
+.groupBranch {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  font-weight: 400;
 }
 
 /* One section header row: the select-all box, then a button that folds the
@@ -107,7 +126,8 @@
 .sectionHead {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  min-width: 0;
   padding: 2px 6px 3px 3px;
 }
 
@@ -195,16 +215,12 @@
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  padding: 2px 6px 2px 21px;
+  padding: 2px 6px 2px 41px;
   border-radius: 6px;
 }
 
 .row:hover {
   background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.row[data-checked] {
-  background: var(--dsw-alias-interactive-bg-active);
 }
 
 .check {

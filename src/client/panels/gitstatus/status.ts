@@ -1,12 +1,13 @@
 /**
  * Parse the working-tree status the Host answers with.
  *
- * The body is a plain JSON snapshot: git has already decided which paths are
- * staged and which are only in the working tree, and the two lists never
- * overlap — a path with anything staged is reported there alone. The Client
- * only checks the shape and drops entries it cannot draw. A path without a
- * usable name is dropped rather than shown as a blank row, and an unreadable
- * reply leaves the panel with its error line instead of a half-drawn list.
+ * The body carries one snapshot per repository the workspace holds: git has
+ * already decided which paths are staged and which are only in the working tree,
+ * and the two lists never overlap — a path with anything staged is reported
+ * there alone. The Client only checks the shape and drops entries it cannot
+ * draw. A path without a usable name is dropped rather than shown as a blank
+ * row, and an unreadable reply leaves the panel with its error line instead of
+ * a half-drawn list.
  */
 
 /** One changed path, as the Host reports it. */
@@ -31,6 +32,8 @@ export interface GitStatusSnapshot {
   readonly repo: string
   /** Directory name of the repository root. */
   readonly repoName: string
+  /** Repository path relative to the workspace, forward slashes; empty for the root itself. */
+  readonly rel: string
   /** Checked-out branch, or a short hash when HEAD is detached. */
   readonly head: string
   /** Paths whose index entry differs from HEAD. */
@@ -42,6 +45,30 @@ export interface GitStatusSnapshot {
   readonly unstaged: readonly GitStatusChange[]
   /** When the read finished, ISO 8601. */
   readonly takenAt: string
+}
+
+/** The answer one status read produced: one working tree per repository. */
+export interface GitStatusReply {
+  /** Workspace the read ran in. */
+  readonly workspace: string
+  /** The repositories found, ordered by their path inside the workspace. */
+  readonly repos: readonly GitStatusSnapshot[]
+  /** When the read finished, ISO 8601. */
+  readonly takenAt: string
+}
+
+/**
+ * The key one changed path is checked by.
+ *
+ * A workspace can hold several repositories, and two of them may well contain a
+ * path spelled the same way, so the repository is part of the key: without it a
+ * check on one repository's file would tick the other's.
+ * @param rel - the repository's path inside the workspace; empty for the root.
+ * @param path - the path inside that repository.
+ * @returns the key the panel keeps its selection under.
+ */
+export function rowKeyOf(rel: string, path: string): string {
+  return `${rel}\u0000${path}`
 }
 
 /**
@@ -106,10 +133,42 @@ export function parseStatus(text: string): GitStatusSnapshot | undefined {
     repoName: typeof snapshot.repoName === 'string' && snapshot.repoName !== ''
       ? snapshot.repoName
       : snapshot.repo,
+    rel: typeof snapshot.rel === 'string' ? snapshot.rel : '',
     head: snapshot.head,
     staged: parseChanges(snapshot.staged),
     unstaged: parseChanges(snapshot.unstaged),
     takenAt: typeof snapshot.takenAt === 'string' ? snapshot.takenAt : '',
+  }
+}
+
+/**
+ * Parse the body the status route replied with.
+ *
+ * A repository whose snapshot cannot be read is dropped: the panel lists the
+ * ones it can draw, and one unreadable repository does not blank the rest.
+ * @param text - the response body.
+ * @returns the reply, or undefined when the body is not a status answer.
+ */
+export function parseStatusReply(text: string): GitStatusReply | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined
+  const candidate = parsed as Partial<GitStatusReply>
+  if (typeof candidate.workspace !== 'string') return undefined
+  if (!Array.isArray(candidate.repos)) return undefined
+  const repos: GitStatusSnapshot[] = []
+  for (const entry of candidate.repos) {
+    const snapshot = parseStatus(JSON.stringify(entry))
+    if (snapshot !== undefined) repos.push(snapshot)
+  }
+  return {
+    workspace: candidate.workspace,
+    repos,
+    takenAt: typeof candidate.takenAt === 'string' ? candidate.takenAt : '',
   }
 }
 

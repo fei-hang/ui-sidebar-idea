@@ -101,6 +101,14 @@ export interface GitIndex {
   readonly repos: readonly GitRepository[]
 }
 
+/** One repository a walk of a workspace found, before any history is read. */
+export interface RepositoryRef {
+  /** Path relative to the workspace root, forward slashes; empty for the root itself. */
+  readonly root: string
+  /** Directory name, or the workspace directory's own name for the root. */
+  readonly name: string
+}
+
 /** The route the Client asks for a scan on. */
 export const SCAN_PATH = '/_sidebar-idea/git-history/scan'
 
@@ -445,15 +453,22 @@ export async function runBranchAction(
  * branch of the walk: its own submodules and vendored checkouts are never
  * scanned on top of it. Hidden directories and the usual build-output names are
  * skipped, and symbolic links are never followed, so the walk cannot loop.
+ *
+ * Both panels of this package ask the same question — "which repositories does
+ * this workspace hold?" — so both answer it here: the history graph reads the
+ * history of what this returns, and the status panel reads the working tree of
+ * every one of them. A workspace that is itself a repository answers with a
+ * single entry whose `root` is empty.
  * @param workspace - workspace root to scan.
+ * @param limit - most repositories to collect; the walk stops once it has that many.
  * @returns each repository's path relative to the workspace, with its name.
  */
-async function findRepositories(workspace: string): Promise<{ root: string; name: string }[]> {
+export async function findRepositories(workspace: string, limit = MAX_REPOS): Promise<RepositoryRef[]> {
   const { readdir } = await import('node:fs/promises') as unknown as FsPromisesModule
   const { join, basename, relative } = await import('node:path') as unknown as PathModule
-  const found: { root: string; name: string }[] = []
+  const found: RepositoryRef[] = []
   const queue: { dir: string; depth: number }[] = [{ dir: workspace, depth: 0 }]
-  while (queue.length > 0 && found.length < MAX_REPOS) {
+  while (queue.length > 0 && found.length < limit) {
     const next = queue.shift()
     if (next === undefined) break
     const entries = await readdir(next.dir, { withFileTypes: true }).catch(() => [] as DirentLike[])

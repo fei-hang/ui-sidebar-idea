@@ -5,7 +5,7 @@
  * as empty rows.
  */
 import { describe, expect, it } from 'vitest'
-import { parseCommitAnswer, parseStatus } from '../src/client/panels/gitstatus/status.ts'
+import { parseCommitAnswer, parseStatus, parseStatusReply } from '../src/client/panels/gitstatus/status.ts'
 
 describe('the status snapshot parser', () => {
   it('reads the snapshot the Host sends', () => {
@@ -60,6 +60,46 @@ describe('the status snapshot parser', () => {
     expect(parseStatus('not json')).toBeUndefined()
     expect(parseStatus('null')).toBeUndefined()
     expect(parseStatus(JSON.stringify({ head: 'main' }))).toBeUndefined()
+  })
+})
+
+describe('the status reply parser', () => {
+  it('reads one snapshot per repository, keeping the path that names each', () => {
+    const body = JSON.stringify({
+      workspace: 'D:/work',
+      takenAt: '2026-12-11T00:00:00.000Z',
+      repos: [
+        { repo: 'D:/work/app', repoName: 'app', rel: 'app', head: 'main', staged: [], unstaged: [] },
+        { repo: 'D:/work/lib', repoName: 'lib', rel: 'lib', head: 'dev', staged: [], unstaged: [] },
+      ],
+    })
+
+    const reply = parseStatusReply(body)
+
+    expect(reply?.workspace).toBe('D:/work')
+    expect(reply?.repos.map(entry => entry.rel)).toEqual(['app', 'lib'])
+    expect(reply?.repos[1]?.head).toBe('dev')
+  })
+
+  it('drops a repository whose snapshot cannot be drawn', () => {
+    const body = JSON.stringify({
+      workspace: 'D:/work',
+      repos: [
+        { head: 'main' },
+        { repo: 'D:/work/app', rel: 'app', head: 'main' },
+      ],
+    })
+
+    const reply = parseStatusReply(body)
+
+    expect(reply?.repos).toHaveLength(1)
+    expect(reply?.repos[0]?.rel).toBe('app')
+  })
+
+  it('answers an empty list for a workspace with no repository, and rejects other bodies', () => {
+    expect(parseStatusReply(JSON.stringify({ workspace: 'D:/work', repos: [] }))?.repos).toEqual([])
+    expect(parseStatusReply('not json')).toBeUndefined()
+    expect(parseStatusReply(JSON.stringify({ repos: [] }))).toBeUndefined()
   })
 })
 

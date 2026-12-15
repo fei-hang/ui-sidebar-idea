@@ -5,14 +5,16 @@
  * NUL-terminated field, and untracked paths have no index or worktree letter.
  *
  * The commit route is checked against a real temporary repository: what matters
- * is that it commits the named paths and leaves every other change alone.
+ * is that it commits the named paths and leaves every other change alone, and
+ * that it commits in the repository the request names rather than in whatever
+ * git happens to find above the workspace.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { commitPaths, parsePorcelain } from '../src/host/git-status.ts'
+import { commitPaths, parsePorcelain, readStatuses } from '../src/host/git-status.ts'
 
 const NUL = '\0'
 
@@ -114,7 +116,7 @@ afterEach(() => {
 
 describe('committing chosen paths', () => {
   it('commits the named path and leaves the other edit alone', async () => {
-    const outcome = await commitPaths({ root: repo, message: 'only a', paths: ['a.txt'], push: false })
+    const outcome = await commitPaths({ root: repo, repo: '', message: 'only a', paths: ['a.txt'], push: false })
 
     expect(outcome.ok).toBe(true)
     if (!outcome.ok) return
@@ -127,23 +129,104 @@ describe('committing chosen paths', () => {
   it('commits an untracked path the request names', async () => {
     writeFileSync(join(repo, 'c.txt'), 'new\n')
 
-    const outcome = await commitPaths({ root: repo, message: 'add c', paths: ['c.txt'], push: false })
+    const outcome = await commitPaths({ root: repo, repo: '', message: 'add c', paths: ['c.txt'], push: false })
 
     expect(outcome.ok).toBe(true)
     expect(run(['show', 'HEAD:c.txt'])).toBe('new\n')
   })
 
   it('refuses a path that leaves the repository and commits nothing', async () => {
-    const outcome = await commitPaths({ root: repo, message: 'escape', paths: ['../escape.txt'], push: false })
+    const outcome = await commitPaths({ root: repo, repo: '', message: 'escape', paths: ['../escape.txt'], push: false })
 
     expect(outcome).toMatchObject({ ok: false })
     expect(status()).toBe(' M a.txt\n M b.txt')
   })
 
   it('refuses a blank commit message', async () => {
-    const outcome = await commitPaths({ root: repo, message: '   ', paths: ['a.txt'], push: false })
+    const outcome = await commitPaths({ root: repo, repo: '', message: '   ', paths: ['a.txt'], push: false })
 
     expect(outcome.ok).toBe(false)
     expect(status()).toBe(' M a.txt\n M b.txt')
+  })
+})
+
+describe('reading a workspace of several repositories', () => {
+  /**
+   * Create a repository with one base commit at `dir`.
+   * @param dir - directory to initialise.
+   */
+  function seed(dir: string): void {
+    mkdirSync(dir, { recursive: true })
+    const run2 = (args: string[]): void => {
+      execFileSync('git', args, { cwd: dir, stdio: 'ignore' })
+    }
+    run2(['init', '-q', '-b', 'main'])
+    run2(['config', 'user.email', 'a@b.c'])
+    run2(['config', 'user.name', 'A'])
+    writeFileSync(join(dir, 'f.txt'), 'one\n')
+    run2(['add', '.'])
+    run2(['commit', '-q', '-m', 'base'])
+  }
+
+  it('reports one working tree per repository, named by its path', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'dsh-status-many-'))
+    seed(join(workspace, 'app'))
+    seed(join(workspace, 'lib'))
+    writeFileSync(join(workspace, 'app', 'f.txt'), 'two\n')
+
+    const reply = await readStatuses(workspace)
+    rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+
+    expect(reply?.repos.map(entry => entry.rel)).toEqual(['app', 'lib'])
+    expect(reply?.repos[0]?.unstaged.map(change => change.path)).toEqual(['f.txt'])
+    expect(reply?.repos[1]?.unstaged).toEqual([])
+  })
+
+  it('reports the workspace itself as the single repository when it is one', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'dsh-status-one-'))
+    seed(workspace)
+
+    const reply = await readStatuses(workspace)
+    rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+
+    expect(reply?.repos).toHaveLength(1)
+    expect(reply?.repos[0]?.rel).toBe('')
+    expect(reply?.repos[0]?.repoName).toBe(workspace.split(/[\\/]/u).at(-1))
+  })
+
+  it('answers nothing for a workspace that holds no repository', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'dsh-status-none-'))
+
+    const reply = await readStatuses(workspace)
+    rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+
+    expect(reply).toBeUndefined()
+  })
+
+  it('commits in the repository the request names, not in its neighbour', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'dsh-status-pick-'))
+    seed(join(workspace, 'app'))
+    seed(join(workspace, 'lib'))
+    writeFileSync(join(workspace, 'app', 'f.txt'), 'app edit\n')
+    writeFileSync(join(workspace, 'lib', 'f.txt'), 'lib edit\n')
+
+    const outcome = await commitPaths({ root: workspace, repo: 'lib', message: 'only lib', paths: ['f.txt'], push: false })
+    const appHead = execFileSync('git', ['show', 'HEAD:f.txt'], { cwd: join(workspace, 'app'), encoding: 'utf8' })
+    const libHead = execFileSync('git', ['show', 'HEAD:f.txt'], { cwd: join(workspace, 'lib'), encoding: 'utf8' })
+    rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+
+    expect(outcome.ok).toBe(true)
+    expect(appHead).toBe('one\n')
+    expect(libHead).toBe('lib edit\n')
+  })
+
+  it('refuses a repository path that climbs out of the workspace', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'dsh-status-escape-'))
+    seed(join(workspace, 'app'))
+
+    const outcome = await commitPaths({ root: workspace, repo: '../app', message: 'x', paths: ['f.txt'], push: false })
+    rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+
+    expect(outcome).toMatchObject({ ok: false })
   })
 })

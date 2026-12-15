@@ -1,6 +1,6 @@
 /**
- * Host half of the rail's Git-status button: read the workspace's working tree
- * and commit the paths the reader chose.
+ * Host half of the rail's Git-status button: read the working tree of every
+ * repository a workspace holds, and commit the paths the reader chose.
  *
  * The browser cannot ask git anything, so the read route runs `git status` and
  * answers with two lists — what is already staged in the index, and what is
@@ -14,14 +14,20 @@
  * and carries no cache: nothing is written that the reader did not ask for.
  *
  * Both routes take the Session's workspace directory rather than a repository
- * path. A workspace may be inside a repository without being its root, so the
- * repository root is resolved with `rev-parse --show-toplevel` and every status
- * path is reported against that root, which is what `git status` itself does.
+ * path, and find the repositories in it the same way the history graph does:
+ * `findRepositories` walks the workspace and answers every repository it holds,
+ * so a workspace that is a container of projects reports each project's tree
+ * instead of only whatever git finds above the workspace. A workspace that is
+ * inside a repository without being its root still reports that repository: the
+ * walk cannot see it, so `rev-parse --show-toplevel` is asked as a fallback.
+ * Every status path is reported against the repository root, which is what
+ * `git status` itself does.
  *
  * Node builtins are imported lazily and typed locally, the same way the
  * git-history route does it: this package carries no `@types/node`.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { findRepositories, type RepositoryRef } from './git-history.ts'
 
 /** Required Host service: the route carrier. */
 export const inject = ['webServer']
@@ -54,6 +60,13 @@ export interface GitStatusSnapshot {
   readonly repo: string
   /** Directory name of the repository root. */
   readonly repoName: string
+  /**
+   * The repository's path relative to the workspace, forward slashes, empty
+   * when the workspace itself is the repository root. It is the name the
+   * history graph lists the same repository under, so one repository reads the
+   * same way in both panels.
+   */
+  readonly rel: string
   /** Checked-out branch, or a short hash when HEAD is detached. */
   readonly head: string
   /** Paths whose index entry differs from HEAD, sorted by path. */
@@ -67,10 +80,25 @@ export interface GitStatusSnapshot {
   readonly takenAt: string
 }
 
+/** The answer the status route gives: one working tree per repository. */
+export interface GitStatusReply {
+  /** Workspace the read ran in. */
+  readonly workspace: string
+  /** The repositories found, ordered by their path inside the workspace. */
+  readonly repos: readonly GitStatusSnapshot[]
+  /** When the read finished, ISO 8601. */
+  readonly takenAt: string
+}
+
 /** One commit as the Client asks for it. */
 export interface CommitRequest {
   /** The Session's workspace directory. */
   readonly root: string
+  /**
+   * The repository to commit in, relative to the workspace, forward slashes;
+   * empty for a repository whose root is the workspace itself.
+   */
+  readonly repo: string
   /** The commit message; blank is refused. */
   readonly message: string
   /** Repository-relative paths to stage and commit together. */
@@ -98,6 +126,9 @@ export type CommitOutcome =
 
 /** How much request body one commit may carry, in bytes. */
 const MAX_COMMIT_BODY_BYTES = 1024 * 1024
+
+/** How many repositories are read at once, the same fan-out the scan uses. */
+const CONCURRENCY = 4
 
 /** The slice of `node:child_process` this module uses. */
 interface ChildProcessModule {
@@ -179,6 +210,20 @@ function commitPathOf(path: string): string | undefined {
 }
 
 /**
+ * Accept one workspace-relative repository path from a commit request.
+ *
+ * It names a directory to run git in, so it is held to the same rule as a
+ * committed path: relative, forward slashes, and no segment that could climb
+ * out of the workspace.
+ * @param repo - the repository path the request named.
+ * @returns the path, or undefined when it is not one directory inside the workspace.
+ */
+function repoPathOf(repo: string): string | undefined {
+  if (repo === '') return ''
+  return commitPathOf(repo)
+}
+
+/**
  * Split one `git status --porcelain=v1 -z` stream into staged and unstaged
  * changes.
  *
@@ -236,12 +281,13 @@ export function parsePorcelain(output: string): {
 }
 
 /**
- * Read one workspace's working-tree status.
- * @param root - the Session's workspace directory.
+ * Read one repository's working-tree status.
+ * @param dir - the repository's working directory.
+ * @param rel - the repository's path inside the workspace, forward slashes.
  * @returns the status, or undefined when the directory is not in a repository.
  */
-export async function readStatus(root: string): Promise<GitStatusSnapshot | undefined> {
-  const top = await git(root, ['rev-parse', '--show-toplevel'])
+export async function readStatus(dir: string, rel = ''): Promise<GitStatusSnapshot | undefined> {
+  const top = await git(dir, ['rev-parse', '--show-toplevel'])
   const repo = top === undefined ? '' : top.trim()
   if (repo === '') return undefined
   const branch = (await git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']))?.trim()
@@ -269,11 +315,61 @@ export async function readStatus(root: string): Promise<GitStatusSnapshot | unde
   return {
     repo,
     repoName: basename(repo),
+    rel,
     head,
     staged: staged.map(absolute),
     unstaged: unstaged.map(absolute),
     takenAt: new Date().toISOString(),
   }
+}
+
+/**
+ * Read every repository a workspace holds.
+ *
+ * The walk is the same one the history graph runs, so the two panels never
+ * disagree about what a workspace contains. A workspace inside a repository
+ * without being its root has no repository of its own for the walk to find —
+ * the walk only looks downwards — so that one case is asked of git directly.
+ * @param workspace - the Session's workspace directory.
+ * @returns the repositories' working trees, or undefined when the workspace
+ *   holds none and is not itself inside one.
+ */
+export async function readStatuses(workspace: string): Promise<GitStatusReply | undefined> {
+  // The walk is asked for the same list the history graph asks for, limit and
+  // all, so the two panels can never disagree about what a workspace holds.
+  const found = await findRepositories(workspace)
+  const refs: RepositoryRef[] = [...found]
+  // The walk only looks down. A workspace that sits inside a repository without
+  // being its root has no repository of its own for the walk to find, and git is
+  // the only one that knows where that repository begins — so it is asked
+  // directly. A repository whose root is the workspace is already in the walk.
+  if (!refs.some(ref => ref.root === '')) {
+    const top = (await git(workspace, ['rev-parse', '--show-toplevel']))?.trim() ?? ''
+    if (top !== '') refs.push({ root: '', name: '' })
+  }
+  if (refs.length === 0) return undefined
+  const { join } = await import('node:path') as unknown as PathModule
+  const pending = refs.map(ref => (
+    { ref, dir: ref.root === '' ? workspace : join(workspace, ...ref.root.split('/')) }
+  ))
+  const snapshots: GitStatusSnapshot[] = []
+  const work = async (): Promise<void> => {
+    for (;;) {
+      const item = pending.shift()
+      if (item === undefined) return
+      const snapshot = await readStatus(item.dir, item.ref.root)
+      // A directory the walk called a repository can still fail to answer — an
+      // empty one has no HEAD to name a branch — and that is one repository less
+      // to draw, not a reason to blank the others.
+      if (snapshot !== undefined) snapshots.push(snapshot)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, refs.length) }, work))
+  if (snapshots.length === 0) return undefined
+  // A repository that could not be read is not a tab the panel can offer, so
+  // the answer is what survived the read, in the order the walk found it.
+  const repos = snapshots.sort((left, right) => left.rel.localeCompare(right.rel))
+  return { workspace, repos, takenAt: new Date().toISOString() }
 }
 
 /**
@@ -293,9 +389,16 @@ export async function commitPaths(request: CommitRequest): Promise<CommitOutcome
   const message = request.message.trim()
   if (message === '') return { ok: false, error: 'the commit message is empty' }
   if (request.paths.length === 0) return { ok: false, error: 'no paths were selected' }
-  const top = await git(request.root, ['rev-parse', '--show-toplevel'])
+  // The repository is named relative to the workspace, because a workspace may
+  // hold several of them and the reader commits in the one the panel is showing.
+  const rel = repoPathOf(request.repo ?? '')
+  if (rel === undefined) return { ok: false, error: `invalid repository: ${request.repo}` }
+  const dir = rel === ''
+    ? request.root
+    : (await import('node:path') as unknown as PathModule).join(request.root, ...rel.split('/'))
+  const top = await git(dir, ['rev-parse', '--show-toplevel'])
   const repo = top === undefined ? '' : top.trim()
-  if (repo === '') return { ok: false, error: 'this workspace is not a Git repository' }
+  if (repo === '') return { ok: false, error: 'this directory is not a Git repository' }
   const paths: string[] = []
   for (const path of request.paths) {
     const safe = commitPathOf(path)
@@ -389,12 +492,14 @@ async function commitBodyOf(req: RouteRequest): Promise<CommitRequest> {
   if (typeof parsed !== 'object' || parsed === null) throw new Error('request body is not a commit')
   const value = parsed as Partial<CommitRequest>
   if (typeof value.root !== 'string' || value.root === '') throw new Error('root is required')
+  if (value.repo !== undefined && typeof value.repo !== 'string') throw new Error('repo must be a string')
   if (typeof value.message !== 'string') throw new Error('message is required')
   if (!Array.isArray(value.paths) || value.paths.some(path => typeof path !== 'string')) {
     throw new Error('paths must be strings')
   }
   return {
     root: value.root,
+    repo: value.repo ?? '',
     message: value.message,
     paths: value.paths,
     push: value.push === true,
@@ -451,12 +556,12 @@ export function apply(ctx: Context): void {
           answer(res, 400, { error: 'root is required' })
           return
         }
-        void readStatus(root).then((status) => {
-          if (status === undefined) {
+        void readStatuses(root).then((reply) => {
+          if (reply === undefined) {
             answer(res, 404, { error: 'not-a-repository' })
             return
           }
-          answer(res, 200, status)
+          answer(res, 200, reply)
         }).catch((error: unknown) => {
           ctx.logger.warn('git-status failed', error)
           answer(res, 500, { error: error instanceof Error ? error.message : String(error) })
