@@ -1,6 +1,6 @@
 {
   "name": "dsh-client-ui-sidebar-idea",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Idea sidebar plugin: the activity rail, its panel column, and the workspace file tree behind one of its buttons.",
   "type": "module",
   "license": "Apache-2.0",
