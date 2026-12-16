@@ -11,6 +11,24 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  /* Status inks. The host's state colours are bright accents meant for dark
+     surfaces; mixed down for light theme they keep at least 4.5:1 against
+     both the panel and their 18–20% tint. Dark keeps the original values. */
+  --dsh-git-added: #116329;
+  --dsh-git-deleted: #a40e26;
+  --dsh-git-modified: #7d4e00;
+  --dsh-git-renamed: #0550ae;
+  --dsh-git-conflict: #953800;
+  --dsh-git-untracked: #57606a;
+}
+
+:global(body[data-ds-dark-theme]) .panel {
+  --dsh-git-added: #3fb950;
+  --dsh-git-deleted: #f85149;
+  --dsh-git-modified: #d29922;
+  --dsh-git-renamed: #58a6ff;
+  --dsh-git-conflict: #db6d28;
+  --dsh-git-untracked: #8b949e;
 }
 
 /* Quiet refreshes keep the old list on screen; the dimming says a read is in
@@ -94,7 +112,7 @@
 }
 
 .groupToggle:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-l1);
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
 }
 
@@ -171,7 +189,7 @@
 }
 
 .sectionToggle:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-l1);
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
 }
 
@@ -253,7 +271,7 @@
 }
 
 .open:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-l1);
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }
 
@@ -271,33 +289,33 @@
 }
 
 .badgeAdded {
-  background: rgba(63, 185, 80, .18);
-  color: #3fb950;
+  background: color-mix(in srgb, var(--dsh-git-added) 18%, transparent);
+  color: var(--dsh-git-added);
 }
 
 .badgeDeleted {
-  background: rgba(248, 81, 73, .18);
-  color: #f85149;
+  background: color-mix(in srgb, var(--dsh-git-deleted) 18%, transparent);
+  color: var(--dsh-git-deleted);
 }
 
 .badgeModified {
-  background: rgba(210, 153, 34, .2);
-  color: #d29922;
+  background: color-mix(in srgb, var(--dsh-git-modified) 20%, transparent);
+  color: var(--dsh-git-modified);
 }
 
 .badgeRenamed {
-  background: rgba(88, 166, 255, .18);
-  color: #58a6ff;
+  background: color-mix(in srgb, var(--dsh-git-renamed) 18%, transparent);
+  color: var(--dsh-git-renamed);
 }
 
 .badgeConflict {
-  background: rgba(219, 109, 40, .2);
-  color: #db6d28;
+  background: color-mix(in srgb, var(--dsh-git-conflict) 20%, transparent);
+  color: var(--dsh-git-conflict);
 }
 
 .badgeUntracked {
-  background: rgba(139, 148, 158, .18);
-  color: #8b949e;
+  background: color-mix(in srgb, var(--dsh-git-untracked) 18%, transparent);
+  color: var(--dsh-git-untracked);
 }
 
 .path {
@@ -321,11 +339,11 @@
 }
 
 .nameStaged {
-  color: #3fb950;
+  color: var(--dsh-git-added);
 }
 
 .nameUnstaged {
-  color: #f85149;
+  color: var(--dsh-git-deleted);
 }
 
 /* The directory follows the name as secondary information, in a light grey that
@@ -379,7 +397,7 @@
 }
 
 .message:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-l1);
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
 }
 
@@ -417,7 +435,7 @@
 }
 
 .commit:focus-visible {
-  outline: 2px solid var(--dsw-alias-border-l1);
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 1px;
 }
 
@@ -442,9 +460,9 @@
 }
 
 .notice[data-kind='ok'] {
-  color: var(--dsw-alias-state-success-primary, #3fb950);
+  color: var(--dsh-git-added);
 }
 
 .notice[data-kind='error'] {
-  color: #f85149;
+  color: var(--dsh-git-deleted);
 }

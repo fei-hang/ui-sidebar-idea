@@ -43,6 +43,38 @@
   background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
+  /* Stable branch inks. Light uses darker variants for white; dark keeps the
+     original bright palette. The SVG reads these names directly. */
+  --dsh-git-branch-0: #2563eb;
+  --dsh-git-branch-1: #b45309;
+  --dsh-git-branch-2: #7c3aed;
+  --dsh-git-branch-3: #047857;
+  --dsh-git-branch-4: #dc2626;
+  --dsh-git-branch-5: #0369a1;
+  --dsh-git-branch-6: #be185d;
+  --dsh-git-branch-7: #4d7c0f;
+  --dsh-git-dialog-shadow: var(--dsw-shadow-lv3);
+  --dsh-git-notice-shadow: var(--dsw-elevation-panel);
+  /* Text-safe state inks; the host's bright accents disappear on white. */
+  --dsh-git-ok-ink: #116329;
+  --dsh-git-warn-ink: #7d4e00;
+  --dsh-git-error-ink: #a40e26;
+}
+
+:global(body[data-ds-dark-theme]) .root {
+  --dsh-git-branch-0: #4f8cff;
+  --dsh-git-branch-1: #f7b955;
+  --dsh-git-branch-2: #a78bfa;
+  --dsh-git-branch-3: #34d399;
+  --dsh-git-branch-4: #ff6b6b;
+  --dsh-git-branch-5: #38bdf8;
+  --dsh-git-branch-6: #f472b6;
+  --dsh-git-branch-7: #a3e635;
+  --dsh-git-dialog-shadow: 0 12px 32px rgb(0 0 0 / 35%);
+  --dsh-git-notice-shadow: 0 8px 24px rgb(0 0 0 / 30%);
+  --dsh-git-ok-ink: #3fb950;
+  --dsh-git-warn-ink: #d29922;
+  --dsh-git-error-ink: #f85149;
 }
 
 /* A drag owns the whole panel: every column keeps the resize cursor and no
@@ -188,7 +220,7 @@
 }
 
 .current {
-  color: var(--dsw-alias-state-success-primary);
+  color: var(--dsh-git-ok-ink);
   font-size: 10px;
 }
 
@@ -335,9 +367,9 @@
   text-align: center;
 }
 
-.statusA { color: var(--dsw-alias-state-success-primary); }
-.statusM { color: var(--dsw-alias-state-warn-primary); }
-.statusD { color: var(--dsw-alias-state-error-primary); }
+.statusA { color: var(--dsh-git-ok-ink); }
+.statusM { color: var(--dsh-git-warn-ink); }
+.statusD { color: var(--dsh-git-error-ink); }
 
 .fileName {
   word-break: break-all;
@@ -405,11 +437,11 @@
 }
 
 .badgeUp {
-  color: var(--dsw-alias-state-success-primary);
+  color: var(--dsh-git-ok-ink);
 }
 
 .badgeDown {
-  color: var(--dsw-alias-state-warn-primary);
+  color: var(--dsh-git-warn-ink);
 }
 
 /* Shown while another branch's history is being read, and how the reader gets
@@ -454,7 +486,7 @@
   border-radius: var(--dsw-radius-md, 8px);
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 35%);
+  box-shadow: var(--dsh-git-dialog-shadow);
 }
 
 .dialogTitle {
@@ -535,11 +567,10 @@
   color: var(--dsw-alias-label-primary);
   font-size: 11px;
   line-height: 1.5;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 30%);
+  box-shadow: var(--dsh-git-notice-shadow);
 }
 
 .noticeError {
-  border-color: var(--dsw-alias-state-error-primary);
-  color: var(--dsw-alias-state-error-primary);
+  border-color: var(--dsh-git-error-ink);
+  color: var(--dsh-git-error-ink);
 }
-

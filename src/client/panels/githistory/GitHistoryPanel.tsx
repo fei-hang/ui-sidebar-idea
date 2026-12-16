@@ -102,8 +102,13 @@ const MAX_SIDE_WIDTH = 320
 const MIN_DETAIL_WIDTH = 180
 const MAX_DETAIL_WIDTH = 600
 
-/** A stable colour per branch, picked from the name so new branches get one too. */
-const PALETTE = ['#4f8cff', '#f7b955', '#a78bfa', '#34d399', '#ff6b6b', '#38bdf8', '#f472b6', '#a3e635']
+/**
+ * A stable colour per branch, picked from the name so new branches get one too.
+ * The palette is resolved by CSS so light and dark can keep their own inks;
+ * SVG presentation attributes do not resolve var(), so the graph hands these
+ * names to the node through its style.
+ */
+const PALETTE = Array.from({ length: 8 }, (_, index) => `var(--dsh-git-branch-${index})`)
 
 /**
  * Pick a branch's colour.
@@ -725,7 +730,7 @@ export function GitHistoryPanel({
       >
         <svg ref={svgRef} width={laneWidth} height={graphHeight} aria-hidden="true">
           {edges.map(edge => (
-            <path key={edge.key} d={edge.d} fill="none" stroke={edge.color} strokeWidth={edge.weight} opacity={0.75} />
+            <path key={edge.key} d={edge.d} style={{ fill: 'none', stroke: edge.color }} strokeWidth={edge.weight} opacity={0.75} />
           ))}
           {commits.map(commit => (
             <circle
@@ -733,16 +738,18 @@ export function GitHistoryPanel({
               cx={xOf(commit.id)}
               cy={yOf(commit.id)}
               r={R}
-              fill={branchColor(commit)}
+              style={{
+                fill: branchColor(commit),
+                stroke: selected === commit.id
+                  ? 'var(--dsw-alias-brand-primary)'
+                  : hovered === commit.id
+                    ? 'var(--dsw-alias-label-primary)'
+                    : 'var(--dsh-idea-body-fill, var(--dsw-alias-bg-base))',
+              }}
               // The ring is drawn from the theme too: an accent for the selected
               // commit, the primary label for the hovered one, and the panel's own
               // surface for the rest, so a node never shows a dark halo on a light
               // theme.
-              stroke={selected === commit.id
-                ? 'var(--dsw-alias-brand-primary)'
-                : hovered === commit.id
-                  ? 'var(--dsw-alias-label-primary)'
-                  : 'var(--dsh-idea-body-fill, var(--dsw-alias-bg-base))'}
               strokeWidth={selected === commit.id || hovered === commit.id ? 3 : 2}
             />
           ))}

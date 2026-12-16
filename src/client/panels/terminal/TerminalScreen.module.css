@@ -17,6 +17,17 @@
   padding: 4px 8px 8px;
 }
 
-.screen :global(.xterm-viewport) {
+/* xterm keeps its own viewport layer black underneath the scrollable
+   terminal surface. The .xterm padding strips show that layer, which turns
+   into a black frame on light themes; keep it on the terminal's surface. */
+.screen :global(.xterm .xterm-viewport) {
   scrollbar-width: thin;
+  background-color: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
+}
+
+/* xterm paints the preedit box black/white of its own accord; keep it on the
+   theme surface so typed composition text matches the terminal beneath it. */
+.screen :global(.xterm .composition-view) {
+  background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
+  color: var(--dsw-alias-label-primary);
 }

@@ -2,15 +2,20 @@
    strip that keeps the sidebar tint, so the body it opens reads as a separate
    material rather than one gradient. The fill is the theme's own base surface, so
    the panels follow a light theme and a dark one without a second palette.
-   Declared on the page because the bottom panel lives outside this column and has
-   to reach the same value. */
-:global(html) {
-  --dsh-idea-body-fill: var(--dsw-alias-bg-base, var(--dsw-alias-bg-l1, var(--dsw-alias-bg-layer-1, #000)));
+   Declared on the body because the theme tokens themselves live there: a var()
+   read on html cannot see them and would collapse to the fallback in either
+   theme. The bottom panel lives outside this column, and a body-level property
+   reaches it just as well. */
+:global(body) {
+  --dsh-idea-body-fill: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-1, #000));
   /* The rail's own paint. There is no rail token in the theme — the strip used to
      fall through to the layout column's sidebar fill, and the bottom panel (which
      is outside that column) fell through to the page instead, so the strip changed
      colour where the panel began. Naming the colour once fixes both halves. */
   --dsh-idea-rail-fill: var(--dsw-specific-sidebar-fill);
+}
+
+:global(html) {
   /* The rail's own width, for the same reason: the bottom panel's gutter stands
      in for the strip below the rail, so it has to be exactly as wide as the
      strip above it. One declaration on the page serves both, and the column's
@@ -246,7 +251,7 @@
   height: 100%;
   padding: 6px var(--dsh-sidebar-inline-padding);
   box-sizing: border-box;
-  background: var(--dsh-idea-body-fill, #000);
+  background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
   /* The body is a slab laid on the rail's fill, not the fill itself: the rail
      runs the window's full height, so rounding the black exposes that same
      strip at the four corners instead of cutting a notch out of the page. */
@@ -843,7 +848,7 @@
   inset-inline: 0;
   bottom: 0;
   height: 24px;
-  background: linear-gradient(to bottom, transparent, var(--dsh-idea-body-fill, #000));
+  background: linear-gradient(to bottom, transparent, var(--dsh-idea-body-fill, var(--dsw-alias-bg-base)));
   pointer-events: none;
 }
 

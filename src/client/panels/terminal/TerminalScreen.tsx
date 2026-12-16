@@ -12,7 +12,7 @@
  * line, not a directory, so nothing is typed on the shell's behalf.
  */
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
-import { Terminal } from '@xterm/xterm'
+import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import type { TerminalView } from '@deepseek-ai/dsh-api-terminal-controller/client'
@@ -58,8 +58,37 @@ const FIT_SETTLE_MS = 120
  */
 function token(name: string, fallback: string): string {
   if (typeof window === 'undefined') return fallback
-  const value = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  // DSH declares its palette tokens on the body (and marks dark mode there),
+  // so reading the root element would miss them and always use the fallback.
+  const value = window.getComputedStyle(document.body).getPropertyValue(name).trim()
   return value === '' ? fallback : value
+}
+
+/**
+ * ANSI palette for the light terminal surface.
+ *
+ * xterm's stock sixteen colours assume a dark background: its bright white,
+ * yellow and cyan are nearly invisible on white. These keep the same colour
+ * families, darkened for the light theme; every entry clears 4.5:1 against the
+ * base surface, so coloured output stays readable.
+ */
+const LIGHT_ANSI: ITheme = {
+  black: '#24292f',
+  red: '#cf222e',
+  green: '#1a7f37',
+  yellow: '#7d4e00',
+  blue: '#0969da',
+  magenta: '#8250df',
+  cyan: '#1b7c83',
+  white: '#57606a',
+  brightBlack: '#6e7781',
+  brightRed: '#a40e26',
+  brightGreen: '#116329',
+  brightYellow: '#633c01',
+  brightBlue: '#0550ae',
+  brightMagenta: '#6639ba',
+  brightCyan: '#0e6a73',
+  brightWhite: '#424a53',
 }
 
 /**
@@ -70,13 +99,22 @@ function token(name: string, fallback: string): string {
  * it — and it follows a light theme, where a hardcoded black would be unreadable.
  * @returns the theme object to hand to the emulator.
  */
-function readTheme(): { background: string; foreground: string; cursor: string; selectionBackground: string } {
-  return {
-    background: token('--dsh-idea-body-fill', '#000'),
-    foreground: token('--dsw-alias-label-primary', '#e6e6e6'),
-    cursor: token('--dsw-alias-label-primary', '#e6e6e6'),
+function readTheme(): ITheme {
+  const dark = document.body.hasAttribute('data-ds-dark-theme')
+  const background = token('--dsh-idea-body-fill', dark ? '#000' : '#fff')
+  const foreground = token('--dsw-alias-label-primary', dark ? '#e6e6e6' : '#0f1115')
+  const theme: ITheme = {
+    background,
+    foreground,
+    cursor: foreground,
+    // The text inside a block cursor, so it stays legible on either fill.
+    cursorAccent: background,
     selectionBackground: token('--dsw-alias-interactive-bg-active', 'rgba(88, 166, 255, .3)'),
   }
+  // Omitting the colour keys in dark mode lets the emulator restore its stock
+  // palette, including when the page switches back from light while mounted.
+  if (!dark) Object.assign(theme, LIGHT_ANSI)
+  return theme
 }
 
 /** Props of one drawn terminal. */
@@ -230,10 +268,13 @@ export function TerminalScreen({ view, label, visible }: TerminalScreenProps): R
     // way the tokens can change underneath a mounted screen.
     const repaint = (): void => { terminal.options.theme = readTheme() }
     const themeWatch = new MutationObserver(repaint)
-    themeWatch.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme'],
-    })
+    const themeAttributes = [
+      'class', 'style', 'data-theme', 'data-color-scheme',
+      'data-ds-dark-theme', 'data-ds-theme-source',
+    ]
+    for (const element of [document.documentElement, document.body]) {
+      themeWatch.observe(element, { attributes: true, attributeFilter: themeAttributes })
+    }
     const scheme = window.matchMedia('(prefers-color-scheme: dark)')
     scheme.addEventListener('change', repaint)
     fitScreen()

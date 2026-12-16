@@ -24,7 +24,7 @@
   justify-content: center;
   gap: 8px;
   padding: 0 16px;
-  background: var(--dsh-idea-body-fill, #000);
+  background: var(--dsh-idea-body-fill, var(--dsw-alias-bg-base));
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   text-align: center;
