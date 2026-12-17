@@ -40,12 +40,11 @@ import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 
 /**
  * Wide-content unmount delay, read from the stylesheet instead of copied here.
- * The fade it follows (.fading > * in SidebarRoot.module.css) and the column's
- * own track now run on the shared closing clock, so a hand-copied number would
- * drift out of step the moment that clock changed — and the content would
- * unmount mid-fade. Read the token, fall back only if it cannot be resolved.
+ * It follows the column's own closing track on the shared clock, so a hand-copied
+ * number would drift out of step the moment that clock changed. Read the token,
+ * fall back only if it cannot be resolved.
  */
-const COLLAPSE_SETTLE_FALLBACK_MS = 220
+const COLLAPSE_SETTLE_FALLBACK_MS = 260
 function collapseSettleMs(): number {
   const raw = getComputedStyle(document.documentElement).getPropertyValue('--dsh-motion-close').trim()
   const value = Number.parseFloat(raw)
@@ -204,23 +203,36 @@ export function SidebarRoot({
   // A page whose access snapshot excludes starting a Session offers no New Session affordance.
   const canStartSession = useRemoteAccess('session/create')
   const toggleLabel = collapsed ? t('toggle.open') : t('toggle.collapse')
-  // Wide content stays mounted while the collapse animates (fading via
-  // .collapsed .wide), unmounts at settle, and remounts right away on expand.
+  // Wide content stays mounted until the closing track settles, then unmounts and
+  // remounts right away on expand. The body is not painted while collapsed.
   // A closed drawer retains its content with the rail phase already settled.
   const [settled, setSettled] = useState(collapsed)
+  // A rail item that closes its own body keeps the selection while the column
+  // closes, and drops it once the track has settled (see the rail's onSelect).
+  const clearBodyOnSettle = useRef(false)
   useEffect(() => {
-    if (drawer || !collapsed) { setSettled(collapsed); return }
+    if (drawer || !collapsed) { clearBodyOnSettle.current = false; setSettled(collapsed); return }
     const timer = window.setTimeout(() => { setSettled(true) }, collapseSettleMs())
     return () => { window.clearTimeout(timer) }
   }, [collapsed, drawer])
+  // The panel list remounts behind a closed column instead of being painted and
+  // faded out on the way in: clearing the selection together with the collapse
+  // mounts the list inside the shrinking track, which reads as a flash of the
+  // sidebar page under whichever icon body was just dismissed.
+  useEffect(() => {
+    if (!settled || !clearBodyOnSettle.current) return
+    clearBodyOnSettle.current = false
+    selectButton(null)
+  }, [settled, selectButton])
   // The rail's service reveals the column before it shows a body, and only the
   // column knows when it is collapsed; report it rather than have the service
   // guess from a snapshot it cannot see.
   useEffect(() => { reportCollapsed(collapsed) }, [collapsed, reportCollapsed])
   const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
+  const darwinDesktop = isDarwinDesktop()
   // Wide content outlives the collapse flag only where the column slides: there
-  // the frozen slab is clipped by the shrinking track, which is what the fade
-  // runs against. On Windows the collapsed track is 0px wide, so the column does
+  // the frozen slab is clipped by the shrinking track. On Windows the collapsed
+  // track is 0px wide, so the column does
   // not slide past a slab — it has to give up its width for the track to close
   // at all. Keeping the slab mounted there holds the track open (a grid item
   // cannot shrink below its content), and the column visibly stays wide until
@@ -235,7 +247,7 @@ export function SidebarRoot({
   // on some frame, and that frame is a visible jump. The layout frame itself is
   // left alone, so ui-layout's track animation runs exactly as it does in the
   // stock build.
-  const pinnedRail = windowsTitlebar && !drawer
+  const pinnedRail = !drawer && (windowsTitlebar || !darwinDesktop)
   const [scrollHandoff] = useState(createScrollHandoff)
   const sectionHookContext = useMemo<SidebarSectionHookContext>(
     () => ({ useSectionScroller: scrollHandoff.useSectionScroller }), [scrollHandoff],
@@ -332,7 +344,6 @@ export function SidebarRoot({
     })
   }
 
-  const darwinDesktop = isDarwinDesktop()
   // Rail resting state is the whale mark; hovering swaps in the panel icon
   // (the expand affordance, figma sidebar-hover flow). Expanded it is a plain
   // panel icon.
@@ -370,11 +381,12 @@ export function SidebarRoot({
       tabIndex={drawer ? -1 : undefined}
       className={clsx(
         css.frame,
+        pinnedRail && css.railPinned,
         // On Windows the rail never leaves, so the entrance animation that slides
         // the upper controls in from the column's right edge has nothing to
         // introduce — it only makes the caption icon jump on every toggle.
         !wide && animateRail.current && !windowsTitlebar && css.railIn,
-        !drawer && collapsed && wide && css.fading, !pointerInside && css.quietBars,
+        !drawer && collapsed && css.collapsedFrame, !pointerInside && css.quietBars,
       )}
       style={wide ? { width: !drawer && collapsed ? lastWideWidth.current : width } : undefined}
       onPointerEnter={() => {
@@ -396,10 +408,12 @@ export function SidebarRoot({
           // and draws that body, a second press closes the body and the column
           // with it, so every rail item closes what it opened.
           if (selectedButton === id) {
-            selectButton(null)
-            if (!collapsed) toggleSidebar()
+            if (collapsed) { selectButton(null); return }
+            clearBodyOnSettle.current = true
+            toggleSidebar()
             return
           }
+          clearBodyOnSettle.current = false
           selectButton(id)
           if (collapsed) toggleSidebar()
         }}

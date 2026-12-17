@@ -21,19 +21,19 @@
      strip above it. One declaration on the page serves both, and the column's
      width arithmetic (RAIL_WIDTH in buttons/rail/ActivityRail.tsx) reads the same
      number. */
-  --dsh-rail-width: 48px;
+  --dsh-rail-width: 56px;
   /* One clock for the two panels that open and close inside this shell: the
      sidebar column and the terminal row under it. One is a grid track and the
      other is a height, but they are a single gesture to the eye — the rail can
      start both at once, so two sets of numbers would be two rhythms in one
-     movement. Opening arrives and is given a little more room to settle;
-     closing leaves and is over sooner, which is what keeps a collapse from
-     reading as the open played backwards. Both panels read these, and both
-     sheets collapse them to no motion under prefers-reduced-motion. */
+     movement. Opening and closing share the same beat and curve: a collapse is
+     the open played backwards, so it must not leave sooner than the column it
+     mirrors arrived. Both panels read these, and both sheets collapse them to
+     no motion under prefers-reduced-motion. */
   --dsh-motion-open: 260ms;
-  --dsh-motion-close: 220ms;
+  --dsh-motion-close: var(--dsh-motion-open);
   --dsh-motion-ease-open: cubic-bezier(0.2, 0.9, 0.25, 1);
-  --dsh-motion-ease-close: cubic-bezier(0.32, 0.72, 0.35, 1);
+  --dsh-motion-ease-close: var(--dsh-motion-ease-open);
   /* The rail's own entrance, which starts after the track has settled. Kept
      shorter than either panel beat so it reads as a flourish on the end of the
      collapse rather than a third movement. */
@@ -41,12 +41,11 @@
 }
 
 /* Sidebar column: vertical stack, padding 8/6, sidebar
-   fill and desktop divider painted by the layout column. Collapse is a
-   slide + crossfade, not a morph: the content holds its frozen expanded
-   layout (inline width set by the component) and fades in place (.fading)
-   while the sliding column (AppFrame grid tracks) clips it; the rail layout
-   (.collapsed) only applies after the fade settles, so nothing reflows
-   mid-slide. */
+   fill and desktop divider painted by the layout column. Collapse is a slide,
+   not a morph: the content holds its frozen expanded layout (inline width set
+   by the component) while the sliding column (AppFrame grid tracks) clips it.
+   The body is hidden as soon as collapse starts, so no slab trails past the
+   rail on either platform; the rail layout (.collapsed) applies at settle. */
 
 /* Sidebar area: the activity rail beside the column body. The rail keeps its
    width while the body collapses, so the strip never disappears. */
@@ -61,6 +60,32 @@
      terminal's black. The panel's gutter paints the strip below the rail in the
      same fill, so the strip reads as one column top to bottom. */
   background: var(--dsh-idea-rail-fill, var(--dsw-specific-sidebar-fill));
+}
+
+/* The rail is pinned to the window edge and spans the full height, so the
+   bottom panel opening cannot shorten it and lift its tail buttons. The frame
+   reserves the strip the out-of-flow rail occupies. */
+.railPinned {
+  box-sizing: border-box;
+  padding-left: var(--dsh-rail-width, 56px);
+}
+
+/* While the column is closing, its shrinking track must not paint a rail-colored
+   strip between the fixed rail and the conversation. The column takes the
+   conversation surface, the frame and body slab go transparent, and the rail
+   keeps its own fill. */
+:global([data-sidebar-collapsed]:not([data-sidebar-drawer]):not([data-platform='darwin'])) *:has(> [data-plugin='dsh-client-ui-sidebar-idea'][data-slot='sidebar']) {
+  background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-1, #000));
+  border-right-color: transparent;
+}
+
+:global([data-sidebar-collapsed]:not([data-sidebar-drawer])) *:has(> [data-sidebar-rail]) {
+  background: transparent;
+}
+
+.collapsedFrame .root,
+.collapsedFrame .buttonPanel {
+  background: transparent;
 }
 
 .body {
@@ -93,7 +118,7 @@
    travels with the track. */
 :global([data-windows-titlebar]) .frame {
   box-sizing: border-box;
-  padding-left: calc(var(--dsh-rail-width, 48px) - var(--dsh-frame-reserve, 0px));
+  padding-left: calc(var(--dsh-rail-width, 56px) - var(--dsh-frame-reserve, 0px));
 }
 
 /* Windows desktop: ui-layout drops the collapsed sidebar track to zero width, so
@@ -105,7 +130,7 @@
    states, in the rule below: a second declaration that exists in one state and
    not the other is a jump waiting to happen (see there). */
 :global([data-windows-titlebar]) :global([data-sidebar-collapsed]) {
-  --dsh-frame-reserve: var(--dsh-rail-width, 48px);
+  --dsh-frame-reserve: var(--dsh-rail-width, 56px);
   box-sizing: border-box;
 }
 
@@ -189,12 +214,12 @@
     --dsh-frame-reserve var(--dsh-motion-open, 260ms) var(--dsh-motion-ease-open, ease);
 }
 
-/* The same track, travelling the other way, on the other clock. ui-layout writes
-   the collapsed marker together with the new track width — in the same commit,
-   before the browser has a chance to interpolate anything — so the attribute is
-   already on the frame when this transition is picked up, and it is not on the
-   frame when the column expands. That is the whole test for which direction the
-   gesture is going, and it needs no timer and no extra state. */
+/* The same track, travelling the other way, on the closing clock. ui-layout
+   writes the collapsed marker together with the new track width — in the same
+   commit, before the browser has a chance to interpolate anything — so the
+   attribute is already on the frame when this transition is picked up, and it is
+   not on the frame when the column expands. That is the whole test for which
+   direction the gesture is going, and it needs no timer and no extra state. */
 :global(html[data-windows-titlebar]) :global([data-animating][data-sidebar-collapsed]:not([data-dragging])) {
   transition:
     grid-template-columns var(--dsh-motion-close, 220ms) var(--dsh-motion-ease-close, ease),
@@ -345,13 +370,13 @@
 }
 
 :global(html[data-windows-titlebar]:has([data-sidebar-collapsed='true'])) {
-  --dsh-windows-menu-start: 84px;
+  --dsh-windows-menu-start: 92px;
 }
 
 :global([data-windows-titlebar]) .collapsed .newSession {
   position: fixed;
   top: calc((var(--dsh-windows-titlebar-height) - 28px) / 2);
-  left: 48px;
+  left: 56px;
   margin: 0;
   padding: 0;
   border: none;
@@ -389,15 +414,13 @@
   --dsh-scrollbar-thumb-hover: transparent;
 }
 
-/* Collapse phase 1: the whole frozen-width content fades out in place while the
-   track travels, and at settle the children unmount/snap to the rail layout. The
-   fade is the closing clock, so the content is gone exactly when the column
-   finishes arriving rather than 70ms before it — the earlier 150ms number was
-   written against a track that no longer exists. SidebarRoot.tsx's
-   COLLAPSE_SETTLE_MS is the same number, and both read this token. */
-.fading > * {
+/* Web fades the body out on the opening clock and curve, mirroring the wide-in
+   fade that brings the content back on expand. Its slab is transparent above, so
+   only the content fades. Windows keeps the body painted because its collapsed
+   controls are fixed into the titlebar. */
+:global(html:not([data-windows-titlebar])) .collapsedFrame > .body {
   opacity: 0;
-  transition: opacity var(--dsh-motion-close, 220ms) var(--dsh-motion-ease-close, ease);
+  transition: opacity var(--dsh-motion-open, 260ms) var(--dsh-motion-ease-open, ease);
 }
 
 /* Wide-only content fades back in on expand remount, on the opening clock: the
@@ -1079,7 +1102,6 @@
   :global([data-animating][data-sidebar-collapsed]:not([data-dragging])) .root,
   :global([data-animating][data-sidebar-collapsed]:not([data-dragging])) .buttonPanel,
   .wide,
-  .fading > *,
   .railIn .iconButton,
   .railIn .newSession,
   .railIn .panelList,

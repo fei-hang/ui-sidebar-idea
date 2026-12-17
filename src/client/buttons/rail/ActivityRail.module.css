@@ -12,7 +12,7 @@
   display: flex;
   flex-direction: column;
   flex: none;
-  width: var(--dsh-rail-width, 48px);
+  width: var(--dsh-rail-width, 56px);
   height: 100%;
   padding: 6px 0;
   box-sizing: border-box;
@@ -26,7 +26,7 @@
    and the panel column simply slides under the strip. */
 .railFixed {
   position: fixed;
-  top: var(--dsh-windows-titlebar-height);
+  top: var(--dsh-windows-titlebar-height, 0px);
   bottom: 0;
   left: 0;
   height: auto;

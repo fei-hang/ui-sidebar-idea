@@ -77,7 +77,7 @@
   /* Border box: the strip is taken out of this box's width, not added to it, so
      the panel never exceeds the row it was given. */
   box-sizing: border-box;
-  padding-left: var(--dsh-rail-width, 48px);
+  padding-left: var(--dsh-rail-width, 56px);
   overflow: hidden;
   background: var(--dsh-idea-rail-fill, var(--dsw-specific-sidebar-fill));
 }

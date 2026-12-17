@@ -30,7 +30,7 @@ export const SIDEBAR_BUTTON_ID = 'sidebar'
  * bottom panel's gutter; this copy exists because the column's frozen width is
  * arithmetic, not a style. Keep the two equal.
  */
-export const RAIL_WIDTH = 48
+export const RAIL_WIDTH = 56
 
 /** Props the sidebar shell hands the rail. */
 export interface ActivityRailProps {
