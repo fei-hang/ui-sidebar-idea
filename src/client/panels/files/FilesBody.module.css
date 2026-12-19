@@ -24,6 +24,29 @@
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
+/* A name longer than the column is read in full by scrolling the tree
+   sideways, instead of being shortened with an ellipsis. The rows come from
+   the shared `sidebar.files.tree` factory, so they are addressed structurally
+   through this body's own marker rather than by their hashed class names.
+
+   Only the label and the two boxes around it are widened. The levels and the
+   rows keep the width the panel gives them: sizing those to their content
+   instead makes every nesting level inherit its parent's width plus its own
+   18px indent, and the column then scrolls even when nothing is too long. */
+[data-files-idea-tree] li > div {
+  min-width: max-content;
+}
+
+[data-files-idea-tree] li button {
+  min-width: max-content;
+}
+
+[data-files-idea-tree] li button span {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
 /* The workspace root's own row: the tree never draws the root, so the panel
    draws it here and indents everything below by one level. */
 .rootRow {

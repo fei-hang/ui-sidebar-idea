@@ -53,6 +53,7 @@
 }
 
 .close,
+.move,
 .add {
   display: flex;
   flex: none;
@@ -68,6 +69,12 @@
   cursor: pointer;
 }
 
+/* The move control only exists on a tab that sits in another workspace, so it
+   reads as an offer rather than as part of every tab's chrome. */
+.move {
+  color: var(--dsw-alias-label-secondary);
+}
+
 .add {
   width: 24px;
   height: 24px;
@@ -80,12 +87,14 @@
 }
 
 .close:hover,
+.move:hover,
 .add:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
 
 .close:focus-visible,
+.move:focus-visible,
 .add:focus-visible,
 .label:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));

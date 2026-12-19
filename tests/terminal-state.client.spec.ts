@@ -24,7 +24,105 @@ describe('the bottom terminal panel state', () => {
       activeTab: undefined,
       profiles: [],
       defaultProfileId: '',
+      session: undefined,
     })
+  })
+
+  it('remembers the Session a tab was opened in, and only there', () => {
+    const panel = createTerminalPanel()
+
+    panel.attachSession({ id: 'session-a', root: '/work/a' })
+    const tab = panel.openDefaultTab()
+    expect(panel.state.getSnapshot().tabs[0]).toMatchObject({
+      id: tab,
+      sessionId: 'session-a',
+      workspaceRoot: '/work/a',
+    })
+  })
+
+  it('keeps a tab in its own workspace when another Session is attached', () => {
+    const panel = createTerminalPanel()
+
+    panel.attachSession({ id: 'session-a', root: '/work/a' })
+    const tab = panel.openDefaultTab()
+    panel.attachSession({ id: 'session-b', root: '/work/b' })
+
+    // Switching workspaces is not a move: the tab still belongs to the one it
+    // was started in, which is what keeps its shell running there.
+    expect(panel.state.getSnapshot().tabs[0]).toMatchObject({
+      id: tab,
+      sessionId: 'session-a',
+      workspaceRoot: '/work/a',
+    })
+  })
+
+  it('moves a tab into the attached workspace on request', () => {
+    const panel = createTerminalPanel()
+
+    panel.attachSession({ id: 'session-a', root: '/work/a' })
+    const tab = panel.openDefaultTab()
+    panel.attachSession({ id: 'session-b', root: '/work/b' })
+
+    panel.moveTabToSession(tab, () => {})
+    expect(panel.state.getSnapshot().tabs[0]).toMatchObject({
+      sessionId: 'session-b',
+      workspaceRoot: '/work/b',
+    })
+  })
+
+  it('ends the old shell before a moved tab asks the new workspace for one', () => {
+    const panel = createTerminalPanel()
+
+    panel.attachSession({ id: 'session-a', root: '/work/a' })
+    const tab = panel.openDefaultTab()
+    panel.attachSession({ id: 'session-b', root: '/work/b' })
+    const released: string[] = []
+
+    panel.moveTabToSession(tab, (id) => {
+      // The tab still points at its old Session while this runs: that is what
+      // lets the release find the terminal it has to end.
+      expect(panel.state.getSnapshot().tabs[0]?.sessionId).toBe('session-a')
+      released.push(id)
+    })
+
+    expect(released).toEqual([tab])
+    expect(panel.state.getSnapshot().tabs[0]?.sessionId).toBe('session-b')
+  })
+
+  it('leaves a tab alone when it is already in the attached workspace', () => {
+    const panel = createTerminalPanel()
+
+    panel.attachSession({ id: 'session-a', root: '/work/a' })
+    const tab = panel.openDefaultTab()
+    const listener = vi.fn()
+    panel.state.subscribe(listener)
+
+    panel.moveTabToSession(tab, () => {})
+
+    expect(listener).not.toHaveBeenCalled()
+  })
+
+  it('does not release a shell for a tab already in the attached workspace', () => {
+    const panel = createTerminalPanel()
+
+    panel.attachSession({ id: 'session-a', root: '/work/a' })
+    const tab = panel.openDefaultTab()
+    const released = vi.fn()
+
+    panel.moveTabToSession(tab, released)
+
+    expect(released).not.toHaveBeenCalled()
+  })
+
+  it('does not notify when the same workspace is attached again', () => {
+    const panel = createTerminalPanel()
+    const listener = vi.fn()
+    panel.state.subscribe(listener)
+
+    panel.attachSession({ id: 'session-a', root: '/work/a' })
+    panel.attachSession({ id: 'session-a', root: '/work/a' })
+
+    expect(listener).toHaveBeenCalledTimes(1)
   })
 
   it('toggles open and closed', () => {

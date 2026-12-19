@@ -24,24 +24,16 @@ const FONT_SIZE = 12
 /** Scrollback used until the Session reports its own budget. */
 const DEFAULT_SCROLLBACK = 1000
 /**
- * The shortest gap between two refits while the pointer is dragging the panel
- * edge. A drag changes the box on every frame, and refitting that often costs a
- * grid reflow plus a resize round trip to the Host per frame, which the gesture
- * cannot afford. Eighty milliseconds still tracks the edge in visible steps and
- * settles into exactly one refit at the end.
- */
-const FIT_THROTTLE_MS = 80
-/**
  * How long the box has to hold still before an animated resize is refitted.
  *
  * The panel's open and close are a height transition, so the box changes on
- * every frame of a 260ms slide. Refitting during that (as the drag throttle
- * would) rewraps the whole screen two or three times on the way down, and each
- * rewrap is a Host round trip — the text visibly reflows inside a box that is
- * still moving. Waiting for the motion to stop instead keeps the previous grid
- * for the length of the slide and refits once, when the edge has arrived. Any
- * resize that is not a drag is treated this way: a window resize lands on the
- * same quiet period and costs one refit rather than one per frame.
+ * every frame of a 260ms slide. Refitting during that rewraps the whole screen
+ * on the way down, and each rewrap is a Host round trip — the text visibly
+ * reflows inside a box that is still moving. Waiting for the motion to stop
+ * instead keeps the previous grid for the length of the slide and refits once,
+ * when the edge has arrived. A window resize lands on the same quiet period and
+ * costs one refit rather than one per frame. A drag is the exception: the
+ * pointer is tracking the edge, so that one refits every frame instead.
  */
 const FIT_SETTLE_MS = 120
 
@@ -171,6 +163,17 @@ export function TerminalScreen({ view, label, visible }: TerminalScreenProps): R
     const terminal = terminalRef.current
     const fit = fitRef.current
     if (terminal === null || fit === null) return
+    // A closed panel is a zero-height box, and measuring it asks the emulator to
+    // fit a grid that does not exist: the Host refuses the degenerate size and
+    // the view fails, which its owner reads as a lost process and answers by
+    // opening a new one. The screen is simply not measurable while the row is
+    // shut, so it keeps the grid it had until the row is on screen again.
+    const host = hostRef.current
+    if (host === null || host.clientWidth === 0 || host.clientHeight === 0) return
+    // A closed panel keeps its screen mounted at zero height, which is not a
+    // terminal that lost its process: refusing to measure it here is what keeps
+    // the shell — and the scrollback it has written — alive across a close.
+    if (host.closest('[data-terminal-panel]')?.hasAttribute('data-terminal-open') !== true) return
     let proposed: { cols: number; rows: number } | undefined
     try {
       proposed = fit.proposeDimensions()
@@ -207,52 +210,58 @@ export function TerminalScreen({ view, label, visible }: TerminalScreenProps): R
     fitRef.current = fit
     const input = terminal.onData((data) => { view.write(data) })
     // A resize observer fires per layout change, and a panel that is animating
-    // or being dragged changes layout on every frame. Refitting each time means
-    // a grid reflow plus a resize frame to the Host on every frame of the
-    // gesture, and the Host answers each one by repainting the whole screen —
-    // that queue is what makes a drag feel like it is being pulled through
-    // treacle. So the two kinds of motion get different treatment:
+    // or being dragged changes layout on every frame. Refitting is not free: a
+    // grid reflow plus a resize frame to the Host, and the Host answers each one
+    // by repainting the whole screen.
     //
-    //   - a drag follows the edge in steps, throttled to FIT_THROTTLE_MS, because
-    //     the pointer is the thing being tracked and a frozen screen under a
-    //     moving pointer reads as lag;
-    //   - anything else (the open/close slide, a window resize) is refitted once
-    //     after the box has been still for FIT_SETTLE_MS. The transition touches
-    //     the box every frame, so that quiet period only elapses when the slide
-    //     is over — the terminal keeps its grid for the whole animation and
-    //     reflows exactly once, at the end.
+    // Leaving the grid alone for the whole gesture is worse than the cost it
+    // saves. The grid is anchored to the top of the screen box, so a box that
+    // grows upward drags every line of text up with it: the rows do not rewrap,
+    // they slide, and the block of text the user is reading travels the whole
+    // distance of the drag. That is what reads as the screen swimming.
+    //
+    // So the grid follows the box instead, one refit per animation frame while
+    // the pointer is down. Rows are added and removed at the bottom, the prompt
+    // stays on the last line, and the text the user is reading holds still
+    // against the window. One refit per frame is also the most the Host can be
+    // asked for without queueing frames it cannot keep up with.
+    //
+    // Every other resize — the open/close slide, a window resize — is refitted
+    // once after the box has been still for FIT_SETTLE_MS. Those are animations
+    // the user is not tracking with a pointer, so the grid can wait for them to
+    // finish instead of chasing every frame.
     const panel = host.closest('[data-terminal-panel]')
     let timer: number | null = null
-    let last = 0
+    let frame: number | null = null
     const run = (): void => {
-      last = performance.now()
+      frame = null
       fitScreen()
     }
     const schedule = (): void => {
       if (panel?.hasAttribute('data-dragging') === true) {
-        if (timer !== null) return
-        const wait = FIT_THROTTLE_MS - (performance.now() - last)
-        if (wait <= 0) {
-          run()
-          return
-        }
-        timer = window.setTimeout(() => {
+        // One refit per frame, coalesced: a burst of observer reports inside a
+        // single frame must not become a burst of Host round trips.
+        if (timer !== null) {
+          window.clearTimeout(timer)
           timer = null
-          run()
-        }, wait)
+        }
+        if (frame === null) frame = window.requestAnimationFrame(run)
         return
+      }
+      if (frame !== null) {
+        window.cancelAnimationFrame(frame)
+        frame = null
       }
       if (timer !== null) window.clearTimeout(timer)
       timer = window.setTimeout(() => {
         timer = null
-        run()
+        fitScreen()
       }, FIT_SETTLE_MS)
     }
     const observer = new ResizeObserver(() => { schedule() })
     observer.observe(host)
     // The release of a drag does not resize the box: the last pointermove
-    // already wrote that height, so the observer stays silent and the screen
-    // would keep the grid from up to one throttle interval ago. Watching the
+    // already wrote that height, so the observer stays silent. Watching the
     // drag flag itself gives the release its own refit, which is the one that
     // lands on the final height.
     const dragWatch = panel === null

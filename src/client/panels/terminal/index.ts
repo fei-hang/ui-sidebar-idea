@@ -171,6 +171,13 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
   let session: SessionId | undefined
   /** One state subscription per live terminal view, released when that view is replaced. */
   const keepers = new Map<TerminalView, () => void>()
+  /**
+   * Reopen attempts per tab, counted across view replacements.
+   *
+   * A view is thrown away by every reopen, so a counter kept inside one view
+   * would reset exactly when it is needed and the tab would reopen forever.
+   */
+  const recoveries = new Map<string, number>()
   /** Live views, keyed by Session and tab. */
   const views = new Map<string, TerminalView>()
   /** The occurrence each live view is held under, keyed the same way. */
@@ -281,9 +288,35 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
     if (view !== undefined) forget(view)
     views.delete(key)
     claimed.delete(key)
+    recoveries.delete(key)
     if (claim !== undefined) terminals()?.close(claim.sessionId, claim.tabId, claim.contentId)
     if (view !== undefined && current.getSnapshot() === view) current.set(undefined)
     syncHolds(true)
+  }
+  /**
+   * The claim a tab holds in any Session, which is what a move has to release.
+   * @param tab - the panel tab whose shell is being taken over.
+   * @returns that tab's claim, or undefined when it has none.
+   */
+  const claimOfTab = (tab: string): [string, Held] | undefined => {
+    for (const [key, claim] of claimed) {
+      if (claim.tab === tab) return [key, claim]
+    }
+    return undefined
+  }
+  /**
+   * End the shell a tab holds in the Session it was opened in.
+   *
+   * A terminal occurrence is unique per Session, so a tab that moves to another
+   * workspace has to give up the one it had: the Host refuses to create the same
+   * occurrence twice, and the tab would settle on "already owned" forever. The
+   * move is an explicit user action, so this is the one place a tab's shell is
+   * closed without the tab going away.
+   * @param tab - the panel tab being moved.
+   */
+  const releaseTabShell = (tab: string): void => {
+    const found = claimOfTab(tab)
+    if (found !== undefined) release(found[0])
   }
   /**
    * Watch a terminal for a lost Host process and open a replacement for it.
@@ -298,24 +331,29 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
   const watch = (view: TerminalView, key: string, sessionId: SessionId): void => {
     if (keepers.has(view)) return
     let phase = view.state.getSnapshot().phase
-    let recoveries = 0
     const unsubscribe = view.state.subscribe(() => {
       const snapshot = view.state.getSnapshot()
       if (snapshot.phase === phase) return
       phase = snapshot.phase
       if (snapshot.phase === 'connected') {
-        recoveries = 0
+        recoveries.delete(key)
         return
       }
       // A full Session is not a broken terminal: refreshing cannot free a slot,
       // so the cap is left to the user, who is the one who can close a tab.
       if (snapshot.issue === 'terminalLimit') return
-      if (snapshot.phase !== 'failed' || recoveries >= MAX_RECOVERIES) return
-      // A view whose Session the panel has moved away from stays failed: the
-      // panel shows one Session's terminals, and reopening this one in its place
-      // would pull the panel back to a Session the user left.
-      if (sessionId !== session) return
-      recoveries += 1
+      // The count belongs to the TAB, not to one view: a reopen replaces the
+      // view, and a counter that lived on the view would start from zero again
+      // on every attempt. That is an endless loop — each round closes a terminal
+      // and asks for another, and every close leaves a cleanup record in browser
+      // storage until it fills up and no terminal can be created at all.
+      const attempts = recoveries.get(key) ?? 0
+      if (snapshot.phase !== 'failed' || attempts >= MAX_RECOVERIES) return
+      // A tab keeps its own workspace, so a shell in a Session the panel is not
+      // showing is still that tab's terminal and still gets replaced: the tab
+      // bar lists it either way, and a shell that died in a background
+      // workspace must not be left failed until the user switches back.
+      recoveries.set(key, attempts + 1)
       // A terminal that never got an identity failed in its own creation: the
       // shell it asked for is gone, the Session is full, or discovery failed.
       // Refreshing repeats that same request against the same dead binding, so
@@ -352,7 +390,10 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
     syncHolds(true)
     views.set(key, view)
     watch(view, key, sessionId)
-    if (previous === undefined || current.getSnapshot() === previous) current.set(view)
+    // Only the tab the panel is drawing may replace the view it draws: a shell
+    // recovering in a workspace the user has left must not pull the screen back
+    // to that workspace.
+    if (panel.state.getSnapshot().activeTab === claim.tab && session === sessionId) current.set(view)
   }
   /**
    * Retry one tab after the user asked for it.
@@ -367,6 +408,10 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
    */
   const recoverTab = (sessionId: SessionId, tab: string): void => {
     const key = claimKeyOf(sessionId, tab)
+    // A press is a fresh decision by the user, so it clears the automatic cap:
+    // otherwise a tab that spent its three automatic attempts could never be
+    // retried again, and the button would look dead.
+    recoveries.delete(key)
     const view = views.get(key)
     if (view === undefined) {
       ensure(sessionId, tab)
@@ -391,26 +436,22 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
    */
   const claimKeyOf = (sessionId: SessionId, tab: string): string => `${sessionId}\u0000${tab}`
   /**
-   * Drop every terminal that does not belong to the Session now on screen.
-   *
-   * Tabs are shared by every Session, so switching Sessions would otherwise
-   * leave the previous one's shells running with nothing on screen holding them.
-   * @param keep - the Session whose terminals stay.
-   */
-  const releaseOthers = (keep: SessionId): void => {
-    for (const [key, claim] of [...claimed]) {
-      if (claim.sessionId !== keep) release(key)
-    }
-  }
-  /**
    * Drop the terminals of tabs the panel no longer holds.
-   * @param sessionId - the Session whose tabs to reconcile.
+   *
+   * A tab belongs to the Session it was opened in and keeps running there when
+   * the user switches workspaces, so only a closed tab ends its shell. The
+   * Session is not part of this test on purpose: the panel shows one workspace
+   * at a time, and a shell in another one is held by its own tab, not by the
+   * one on screen.
    */
-  const reconcileTabs = (sessionId: SessionId | undefined): void => {
-    if (sessionId === undefined) return
-    const open = new Set(panel.state.getSnapshot().tabs.map(tab => tab.id))
+  const reconcileTabs = (): void => {
+    const tabs = new Map(panel.state.getSnapshot().tabs.map(tab => [tab.id, tab]))
     for (const [key, claim] of [...claimed]) {
-      if (claim.sessionId === sessionId && !open.has(claim.tab)) release(key)
+      const tab = tabs.get(claim.tab)
+      // A tab that left the panel takes its shell with it. A tab that moved to
+      // another workspace is released by the move itself, before its state
+      // changes, so this only has to handle tabs that are gone.
+      if (tab === undefined) release(key)
     }
   }
   /**
@@ -423,7 +464,6 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
   const ensure = (sessionId: SessionId, tab: string, shellPath = ''): TerminalView | undefined => {
     if (session !== sessionId) {
       session = sessionId
-      releaseOthers(sessionId)
       current.set(undefined)
       discoverShells(sessionId)
     }
@@ -492,7 +532,7 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
   ctx.effect(() => {
     const unsubscribe = panel.state.subscribe(() => {
       syncHolds()
-      reconcileTabs(session)
+      reconcileTabs()
     })
     syncHolds()
     return () => {
@@ -546,7 +586,15 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
     () => ctx.slots.inject('shell.bottom', () => ctx.slots.register({
       name: 'shell.bottom',
       locale: NS,
-      inject: () => ({ panel, closeTab: panel.closeTab, showGraph: () => panel.showView('graph') }),
+      inject: () => ({
+        panel,
+        closeTab: panel.closeTab,
+        // A tab moving to another workspace has to give up the terminal it holds
+        // in the old one first: the occurrence is unique per Session, so the new
+        // Session would refuse to create it and the tab would wait forever.
+        releaseTabShell: (tabId: string) => { releaseTabShell(tabId) },
+        showGraph: () => panel.showView('graph'),
+      }),
       children: {
         'sidebar.terminal.panel': { kind: 'single', scope: 'session-maybe' },
         'sidebar.gitHistory.panel': { kind: 'single', scope: 'session-maybe' },
@@ -561,6 +609,9 @@ export function applyTerminal(ctx: ClientContext): SidebarTerminalActions {
       locale: NS,
       inject: (sessionId) => ({
         sessionId,
+        // The tab bar compares every tab against the workspace the panel is
+        // showing, and only this seat resolves that Session.
+        workspaceRoot: sessionId === undefined ? '' : workspaceOf(sessionId),
         panel,
         ensure,
         recover: recoverTab,

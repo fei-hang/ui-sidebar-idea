@@ -15,7 +15,7 @@ import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { shellNameOf } from './terminal-shell.ts'
-import type { TerminalPanel } from './terminal-state.ts'
+import type { TerminalPanel, TerminalPanelState } from './terminal-state.ts'
 import type { NS } from './index.ts'
 import css from './TerminalTabs.module.css'
 
@@ -25,9 +25,14 @@ export interface TerminalTabsProps {
   readonly panel: TerminalPanel
   /** Close one tab and the Host terminal behind it. */
   readonly closeTab: (tabId: string) => void
+  /** End one tab's shell, before that tab is moved to another workspace. */
+  readonly releaseTabShell: (tabId: string) => void
   /** Copy for this panel. */
   readonly t: PropsLocale<typeof NS>['t']
 }
+
+/** The workspace a tab belongs to, which is what the strip compares against. */
+type Tab = TerminalPanelState['tabs'][number]
 
 /** Prefix that turns a profile id into a menu row id. */
 const PROFILE_PREFIX = 'profile:'
@@ -37,12 +42,19 @@ const PROFILE_PREFIX = 'profile:'
  * @param props - the panel store, the close action, and copy.
  * @returns the tab row.
  */
-export function TerminalTabs({ panel, closeTab, t }: TerminalTabsProps): ReactNode {
+export function TerminalTabs({ panel, closeTab, releaseTabShell, t }: TerminalTabsProps): ReactNode {
   const state = useSyncExternalStore(
     (listener) => panel.state.subscribe(listener),
     () => panel.state.getSnapshot(),
   )
   const [menu, setMenu] = useState(false)
+  // A tab belongs to the workspace it was opened in. When the panel is showing
+  // another one, that tab is still running where it started, and this is what
+  // offers to move it to where the user is now working.
+  const workspace = state.session?.root ?? ''
+  const elsewhere = (tab: Tab): boolean => (
+    workspace !== '' && tab.workspaceRoot !== '' && tab.workspaceRoot !== workspace
+  )
   // Every shell the table holds is a menu row, the Host's own default included:
   // discovery lists that shell first, so it needs no separate "default" entry.
   const items: MenuEntry[] = state.profiles.map((profile): MenuEntry => ({
@@ -78,6 +90,19 @@ export function TerminalTabs({ panel, closeTab, t }: TerminalTabsProps): ReactNo
               >
                 {label}
               </button>
+              {elsewhere(tab) && (
+                <button
+                  type="button"
+                  className={css.move}
+                  aria-label={t('tab.move')}
+                  title={t('tab.move')}
+                  onClick={() => { panel.moveTabToSession(tab.id, releaseTabShell) }}
+                >
+                  <svg width={11} height={11} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3 8h9M9 4.5L12.5 8 9 11.5" />
+                  </svg>
+                </button>
+              )}
               <button
                 type="button"
                 className={css.close}

@@ -69,6 +69,8 @@ export interface TerminalPanelInjected {
   readonly panel: TerminalPanelStore
   /** Close one tab and the Host terminal behind it. */
   readonly closeTab: (tabId: string) => void
+  /** End one tab's shell, which a move to another workspace has to do first. */
+  readonly releaseTabShell: (tabId: string) => void
 }
 
 /** Props of the bottom panel: its seat, its declared child, and its copy. */
@@ -87,7 +89,7 @@ export type TerminalPanelProps =
  * @returns the panel, at whatever height the store currently holds.
  */
 export const TerminalPanel: SlotComponent<TerminalPanelProps> = (props: TerminalPanelProps) => {
-  const { panel, closeTab, renderSlot, SessionProvider, t } = props
+  const { panel, closeTab, releaseTabShell, renderSlot, SessionProvider, t } = props
   const open = useSyncExternalStore(
     (listener) => panel.state.subscribe(listener),
     () => panel.state.getSnapshot().open,
@@ -220,6 +222,7 @@ export const TerminalPanel: SlotComponent<TerminalPanelProps> = (props: Terminal
       aria-hidden={shown ? undefined : true}
       {...inertUnless(shown)}
       data-terminal-panel=""
+      data-terminal-open={shown ? '' : undefined}
       data-dragging={dragging ? '' : undefined}
       data-closing={closing ? '' : undefined}
     >
@@ -233,7 +236,7 @@ export const TerminalPanel: SlotComponent<TerminalPanelProps> = (props: Terminal
         <div className={css.head}>
           {view === 'graph'
             ? <span className={css.title}>Git 历史</span>
-            : <TerminalTabs panel={panel} closeTab={closeTab} t={t} />}
+            : <TerminalTabs panel={panel} closeTab={closeTab} releaseTabShell={releaseTabShell} t={t} />}
           <button
             type="button"
             className={css.close}

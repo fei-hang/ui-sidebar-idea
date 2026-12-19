@@ -79,9 +79,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
+  width: max-content;
+  min-width: 100%;
   padding: 2px 6px 2px 22px;
   border-radius: 6px;
+  box-sizing: border-box;
 }
 
 .groupHead:hover {
@@ -116,12 +118,15 @@
   outline-offset: 1px;
 }
 
+/* The repository name keeps its natural width for the same reason a file name
+   does: the row scrolls sideways now, so shortening the name would hide the
+   thing the reader is scrolling to read. */
 .groupName {
-  flex: 0 1 auto;
+  flex: none;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
   white-space: nowrap;
-  text-overflow: ellipsis;
+  text-overflow: clip;
 }
 
 /* The checked-out branch, next to the repository it belongs to. It is the one
@@ -224,14 +229,19 @@
 
 /* A child row sits one step in from its section header: its checkbox lines up
    under the header's fold chevron, which is what makes the grouping read as a
-   tree rather than as two unrelated lists. */
+   tree rather than as two unrelated lists.
+
+   The row is as wide as its own content, so a path too long for the column is
+   reached by scrolling the list sideways instead of being cut off at the row's
+   ellipsis. `min-width: 100%` keeps a short row spanning the panel, so its
+   hover fill still covers the full width. */
 .row {
   display: flex;
   flex: none;
   align-items: center;
   gap: 5px;
-  width: 100%;
-  min-width: 0;
+  width: max-content;
+  min-width: 100%;
   box-sizing: border-box;
   padding: 2px 6px 2px 41px;
   border-radius: 6px;
@@ -318,24 +328,28 @@
   color: var(--dsh-git-untracked);
 }
 
+/* The path group no longer clips: the row has already been sized to this
+   content, and a second clip here would cut the end of the path the reader
+   scrolled sideways to reach. */
 .path {
   display: flex;
   flex: 1;
   align-items: baseline;
   gap: 6px;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
   white-space: nowrap;
 }
 
 /* The file name is the emphasised part: green while staged, red while only in
-   the working tree. It shrinks last so a deep path never hides the name. */
+   the working tree. It keeps its natural width now that the row is sized to
+   its content, so a long name is read in full rather than shortened. */
 .name {
-  flex: 0 1 auto;
+  flex: none;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
   white-space: nowrap;
-  text-overflow: ellipsis;
+  text-overflow: clip;
 }
 
 .nameStaged {
@@ -347,13 +361,15 @@
 }
 
 /* The directory follows the name as secondary information, in a light grey that
-   recedes behind the filename, and gives way first when the row is narrow. */
+   recedes behind the filename. It used to give way first — `flex: 0 1000 auto`
+   let it shrink to nothing — which is what turned a deep path into an ellipsis;
+   now it keeps its natural width and the list scrolls instead. */
 .directory {
-  flex: 0 1000 auto;
+  flex: none;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
   white-space: nowrap;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary));
   opacity: .85;
 }

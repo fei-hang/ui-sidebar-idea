@@ -29,6 +29,8 @@ import css from './TerminalBody.module.css'
 export interface TerminalBodyInjected {
   /** The Session this area resolved; undefined while the frame has none. */
   readonly sessionId: SessionId | undefined
+  /** That Session's working directory; empty while no Session is open. */
+  readonly workspaceRoot: string
   /** The panel's writers: opening tabs, editing the shell table. */
   readonly panel: TerminalPanel
   /** Open (or focus) one tab's terminal, launching it with `shellPath` when new. */
@@ -62,7 +64,7 @@ type Copy = PropsLocale<typeof NS>['t']
  */
 export function TerminalBody(props: TerminalBodyProps): ReactNode {
   const {
-    sessionId, panel: store, ensure, recover, discover, visible,
+    sessionId, workspaceRoot, panel: store, ensure, recover, discover, visible,
     usePanel, useTerminal, t,
   } = props
   const panel = usePanel(value => value)
@@ -70,6 +72,18 @@ export function TerminalBody(props: TerminalBodyProps): ReactNode {
   const tab = panel.tabs.find((item) => item.id === panel.activeTab)
   const profile = panel.profiles.find((item) => item.id === tab?.profileId)
   const shellPath = profile?.shellPath ?? ''
+  // The panel draws one workspace at a time, and the tab bar has to compare
+  // every tab against it: this is the only seat that knows which Session the
+  // frame resolved, so it is the one that records it.
+  useEffect(() => {
+    store.attachSession(sessionId === undefined
+      ? undefined
+      : { id: sessionId, root: workspaceRoot })
+  }, [store, sessionId, workspaceRoot])
+  // A tab keeps the workspace it was opened in, so the shell it draws is that
+  // workspace's, not the one the panel happens to be showing.
+  const tabSession = (tab?.sessionId !== undefined && tab.sessionId !== '' ? tab.sessionId : sessionId) as
+    SessionId | undefined
   // Everything below costs a commit or a frame: opening the first tab, asking
   // the Host for its shells, building the emulator. The panel's slide is
   // scheduled on the two frames after it mounts, so doing that work now would
@@ -101,8 +115,8 @@ export function TerminalBody(props: TerminalBodyProps): ReactNode {
   // Creating the terminal touches the controller's caches and stores, so it
   // happens after the render rather than while the slot resolves its props.
   useEffect(() => {
-    if (armed && sessionId !== undefined && tab !== undefined) ensure(sessionId, tab.id, shellPath)
-  }, [armed, sessionId, ensure, tab, shellPath])
+    if (armed && tabSession !== undefined && tab !== undefined) ensure(tabSession, tab.id, shellPath)
+  }, [armed, tabSession, ensure, tab, shellPath])
   if (view === undefined || tab === undefined) {
     return (
       <div className={css.empty}>
@@ -116,7 +130,7 @@ export function TerminalBody(props: TerminalBodyProps): ReactNode {
       label={t('panel.title')}
       visible={visible}
       t={t}
-      onRetry={sessionId === undefined ? undefined : () => { recover(sessionId, tab.id) }}
+      onRetry={tabSession === undefined ? undefined : () => { recover(tabSession, tab.id) }}
     />
   )
 }

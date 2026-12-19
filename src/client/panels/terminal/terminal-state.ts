@@ -37,12 +37,44 @@ export interface TerminalProfile {
   readonly shellPath: string
 }
 
-/** One terminal tab: an occurrence key plus the shell it was opened with. */
+/**
+ * The Session the panel is currently drawing.
+ *
+ * A tab belongs to the Session it was started in, not to whatever Session is on
+ * screen now: switching workspaces leaves the shell running where it was. The
+ * panel keeps this one so the tab bar can start new tabs in the current
+ * workspace and tell an older tab that it is looking at another one.
+ */
+export interface PanelSession {
+  /** The Session the main view is showing. */
+  readonly id: string
+  /** That Session's working directory, which is where its shells start. */
+  readonly root: string
+}
+
+/** One terminal tab: an occurrence key, its shell, and the Session it runs in. */
 export interface TerminalTab {
   /** Occurrence key, unique per tab; also the terminal's content identity. */
   readonly id: string
   /** Profile the tab was opened from; empty for the Host's default shell. */
   readonly profileId: string
+  /**
+   * Session whose working directory this tab's shell was started in.
+   *
+   * Empty only for a tab opened before any Session was known, which cannot
+   * happen from the tab bar: the panel attaches its Session before the strip
+   * can be clicked.
+   */
+  readonly sessionId: string
+  /**
+   * That Session's working directory when the tab started.
+   *
+   * The Host reports a terminal's own directory once, at creation, and a shell
+   * that cds afterwards does not update it, so this is what the strip compares
+   * against the current workspace: equal means the tab is already where the
+   * user is working, different means it is still in an older workspace.
+   */
+  readonly workspaceRoot: string
 }
 
 /** What the panel, its tab bar, and its rail button all read. */
@@ -59,6 +91,8 @@ export interface TerminalPanelState {
   readonly activeTab: string | undefined
   /** Shells the tab bar offers, in settings-table order. */
   readonly profiles: readonly TerminalProfile[]
+  /** The Session the panel is drawing, written by its body on every render. */
+  readonly session: PanelSession | undefined
   /**
    * The shell a new tab starts with, or empty for the Host's own default.
    *
@@ -111,6 +145,24 @@ export interface TerminalPanel {
    * @param id - the tab's occurrence key.
    */
   selectTab(id: string): void
+  /**
+   * Record the Session the panel is drawing, which is the workspace new tabs
+   * start in and the one the strip compares older tabs against.
+   * @param session - the Session on screen, or undefined while there is none.
+   */
+  attachSession(session: PanelSession | undefined): void
+  /**
+   * Move one tab into the current Session's workspace.
+   *
+   * The tab keeps its identity; its shell is restarted in the workspace the
+   * panel is showing, because a shell cannot be moved between working
+   * directories on the Host. A terminal occurrence is unique per Session, so the
+   * shell the tab holds now has to be ended first — that is what `beforeMove`
+   * is for, and it runs before the tab's Session changes.
+   * @param id - the tab's occurrence key.
+   * @param beforeMove - ends the shell the tab holds now.
+   */
+  moveTabToSession(id: string, beforeMove: (id: string) => void): void
   /**
    * Choose the shell a new tab starts with.
    * @param id - the profile's id, or empty for the Host's default shell.
@@ -253,6 +305,7 @@ export function createTerminalPanel(): TerminalPanel {
     activeTab: undefined,
     profiles: readProfiles(),
     defaultProfileId: readDefaultProfile(),
+    session: undefined,
   })
   // Every writer builds a fresh object, so an unchanged field can be detected by
   // identity: only a real change notifies, which keeps a drag from repainting
@@ -266,6 +319,7 @@ export function createTerminalPanel(): TerminalPanel {
       && merged.tabs === current.tabs
       && merged.activeTab === current.activeTab
       && merged.profiles === current.profiles
+      && merged.session === current.session
       && merged.defaultProfileId === current.defaultProfileId) return
     state.set(merged)
   }
@@ -303,8 +357,15 @@ export function createTerminalPanel(): TerminalPanel {
       patch({ height: clampHeight(height) })
     },
     openTab: (profileId) => {
-      const tab: TerminalTab = { id: nextId('tab'), profileId }
       const current = state.getSnapshot()
+      // A tab belongs to the workspace it was opened in, so a shell started
+      // here keeps running here when the user switches to another workspace.
+      const tab: TerminalTab = {
+        id: nextId('tab'),
+        profileId,
+        sessionId: current.session?.id ?? '',
+        workspaceRoot: current.session?.root ?? '',
+      }
       patch({ tabs: [...current.tabs, tab], activeTab: tab.id })
       return tab.id
     },
@@ -313,7 +374,12 @@ export function createTerminalPanel(): TerminalPanel {
       // A remembered shell the table no longer has would only launch a failed
       // terminal, so the default falls back to the Host's own shell.
       const known = current.profiles.some((profile) => profile.id === current.defaultProfileId)
-      const tab: TerminalTab = { id: nextId('tab'), profileId: known ? current.defaultProfileId : '' }
+      const tab: TerminalTab = {
+        id: nextId('tab'),
+        profileId: known ? current.defaultProfileId : '',
+        sessionId: current.session?.id ?? '',
+        workspaceRoot: current.session?.root ?? '',
+      }
       patch({ tabs: [...current.tabs, tab], activeTab: tab.id })
       return tab.id
     },
@@ -338,6 +404,33 @@ export function createTerminalPanel(): TerminalPanel {
     selectTab: (id) => {
       if (!state.getSnapshot().tabs.some((tab) => tab.id === id)) return
       patch({ activeTab: id })
+    },
+    attachSession: (session) => {
+      const current = state.getSnapshot()
+      // Identity, not shape: the body writes this on every render, and a fresh
+      // object per render would repaint the rail and the tab strip forever.
+      if (session === undefined
+        ? current.session === undefined
+        : current.session !== undefined
+          && current.session.id === session.id
+          && current.session.root === session.root) return
+      patch({ session })
+    },
+    moveTabToSession: (id, beforeMove) => {
+      const current = state.getSnapshot()
+      const session = current.session
+      const tab = current.tabs.find((item) => item.id === id)
+      // A tab already in this workspace has nothing to restart for.
+      if (session === undefined || tab === undefined) return
+      if (tab.sessionId === session.id && tab.workspaceRoot === session.root) return
+      // The old shell goes first: its occurrence belongs to the Session it was
+      // opened in, and the new Session cannot create the same one while it lives.
+      beforeMove(id)
+      patch({
+        tabs: current.tabs.map((item) => (item.id === id
+          ? { ...item, sessionId: session.id, workspaceRoot: session.root }
+          : item)),
+      })
     },
     saveProfile: (profile) => {
       const stored: TerminalProfile = profile.id === '' ? { ...profile, id: nextId('profile') } : profile
